@@ -1,0 +1,21 @@
+# Upload only what the Dockerfile needs. Everything else stays on this computer,
+# including MAINSU-upload (real portfolios and interview records) and any secrets.
+/*
+!/Dockerfile
+!/github-share/
+!/MAINSU_web/
+
+MAINSU_web/node_modules/
+MAINSU_web/dist/
+**/__pycache__/
+**/.venv/
+**/web_data/
+**/data/
+**/outputs/
+**/parsed_*/
+**/prepared_*/
+**/session_*.json
+**/.env
+**/.env.*
+*.log
+*.err

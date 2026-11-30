@@ -120,8 +120,6 @@ def save_interview(conn, user_id, record, updated_at=None, *, import_only=False)
         if mode == 'personalized':
             identity = record.get('portfolioIdentity')
             if not identity:
-                if import_only:
-                    return save_legacy_interview(conn, user_id, record, updated_at, import_only=True)
                 raise ValueError('無法辨識本場使用的備審版本。')
             portfolio_id = ensure_portfolio(conn, user_id, target, identity)
     modified = updated_at or datetime.now(timezone.utc)
@@ -146,27 +144,9 @@ def save_interview(conn, user_id, record, updated_at=None, *, import_only=False)
     save_details(conn, session_id, record, jsonb, portfolio_id)
 
 
-def save_legacy_interview(conn, user_id, record, updated_at, *, import_only):
-    finished = bool(record.get('snapshot', {}).get('runtime', {}).get('finished', record.get('finished')))
-    statement = (
-        'INSERT INTO public.web_interview_records AS saved (id, owner, finished, record, updated_at) '
-        'VALUES (%s, %s, %s, %s, COALESCE(%s, clock_timestamp())) '
-    )
-    if import_only:
-        statement += 'ON CONFLICT (id) DO NOTHING'
-    else:
-        statement += (
-            'ON CONFLICT (id) DO UPDATE SET record=EXCLUDED.record, finished=EXCLUDED.finished, '
-            "updated_at=EXCLUDED.updated_at WHERE saved.owner=EXCLUDED.owner AND saved.record->>'id'=EXCLUDED.record->>'id'"
-        )
-    result = conn.execute(statement, (interview_id(record['id']), user_id, finished, jsonb(record), updated_at))
-    if not import_only and result.rowcount != 1:
-        raise ValueError('面試紀錄識別碼已被使用。')
-
-
 def load_interview(user_id, key):
     with connect() as conn:
-        row = conn.execute(INTERVIEW_ROWS + ' WHERE id=%s', (user_id, user_id, interview_id(key))).fetchone()
+        row = conn.execute(INTERVIEW_ROWS + ' WHERE id=%s', (user_id, interview_id(key))).fetchone()
     if row is None or row['record']['id'] != key:
         raise FileNotFoundError(key)
     return row
@@ -182,17 +162,14 @@ INTERVIEW_ROWS = (
     "status='completed' AS finished, "
     "COALESCE((web_record->>'storageUpdatedAt')::timestamptz,ended_at,started_at, "
     "'epoch'::timestamptz) AS updated_at FROM public.interview_sessions s "
-    "WHERE user_id=%s AND web_record IS NOT NULL UNION ALL "
-    "SELECT old.id,old.record,old.finished,old.updated_at FROM public.web_interview_records old "
-    "WHERE old.owner=%s AND NOT EXISTS (SELECT 1 FROM public.interview_sessions s "
-    "WHERE s.id=old.id AND s.user_id=old.owner AND s.web_record IS NOT NULL)) "
+    "WHERE user_id=%s AND web_record IS NOT NULL) "
     "SELECT id, record, finished, updated_at FROM records"
 )
 
 
 def interviews(user_id, finished=None):
     query = INTERVIEW_ROWS
-    params = (user_id, user_id)
+    params = (user_id,)
     if finished is not None:
         query += ' WHERE finished=%s'
         params += (finished,)
@@ -295,7 +272,6 @@ def verify_schema():
             "to_regclass('public.retrieval_chunks') AS retrieval, "
             "to_regclass('public.question_bank') AS question_bank, "
             "to_regtype('vector') AS vector_type, "
-            "to_regclass('public.web_interview_records') AS legacy_interviews, "
             "to_regclass('public.web_portfolio_files') AS portfolios, "
             "to_regclass('public.point_transactions') AS points, EXISTS("
             "SELECT 1 FROM information_schema.columns WHERE table_schema='public' "

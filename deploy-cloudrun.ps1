@@ -44,8 +44,6 @@ $runner = "$projectNumber-compute@developer.gserviceaccount.com"
 $secrets = [ordered]@{
     'NEON_DATABASE_URL'    = @{ Secret = 'mainsu-neon-database-url'; Prompt = 'Neon PostgreSQL 連線字串' }
     'GEMINI_API_KEY'       = @{ Secret = 'mainsu-gemini-api-key'; Prompt = 'Gemini API 金鑰' }
-    'MAINSU_SMTP_USER'     = @{ Secret = 'mainsu-smtp-user'; Prompt = '寄驗證碼用的 Gmail 地址' }
-    'MAINSU_SMTP_PASSWORD' = @{ Secret = 'mainsu-smtp-password'; Prompt = 'Gmail 應用程式密碼（16 碼）' }
 }
 $bindings = @()
 foreach ($name in $secrets.Keys) {

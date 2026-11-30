@@ -181,6 +181,11 @@ function Icon({
         <circle cx="12" cy="12" r="2.5" />
       </>
     ),
+    eyeOff: (
+      <>
+        <path d="M3 3l18 18M10.6 6.1 12 6c6 0 10 6 10 6a17.4 17.4 0 0 1-3 3.3M6.1 7.9A20.3 20.3 0 0 0 2 12s4 6 10 6c1.2 0 2.3-.2 3.3-.6" />
+      </>
+    ),
     list: (
       <>
         <path d="M8 6h13M8 12h13M8 18h13" />
@@ -628,6 +633,7 @@ function Auth({ mode, go, onAuthenticated }: {
 }) {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -680,21 +686,30 @@ function Auth({ mode, go, onAuthenticated }: {
                 </span>
               )}
             </label>
-            <label>
-              密碼
+            <div className="password-group">
+              <label htmlFor="auth-password">密碼</label>
               <div className="password-field">
                 <input
+                  id="auth-password"
                   name="password"
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   autoComplete={mode === "register" ? "new-password" : "current-password"}
                   minLength={mode === "register" ? 8 : undefined}
                   maxLength={128}
                   placeholder={mode === "register" ? "至少 8 個字元" : "輸入密碼"}
                   required
                 />
-                <Icon name="eye" size={18} />
+                <button
+                  type="button"
+                  className="password-toggle"
+                  aria-label={showPassword ? "隱藏密碼" : "顯示密碼"}
+                  aria-controls="auth-password"
+                  onClick={() => setShowPassword((visible) => !visible)}
+                >
+                  <Icon name={showPassword ? "eyeOff" : "eye"} size={18} />
+                </button>
               </div>
-            </label>
+            </div>
             {mode === "register" && (
               <label className="check-label">
                 <input type="checkbox" required />
@@ -1782,9 +1797,9 @@ export default function App() {
       case "landing":
         return <Landing go={go} />;
       case "login":
-        return <Auth mode="login" go={go} onAuthenticated={onAuthenticated} />;
+        return <Auth key="login" mode="login" go={go} onAuthenticated={onAuthenticated} />;
       case "register":
-        return <Auth mode="register" go={go} onAuthenticated={onAuthenticated} />;
+        return <Auth key="register" mode="register" go={go} onAuthenticated={onAuthenticated} />;
       case "dashboard":
         return <Dashboard go={go} schools={schools} onResume={(target,id)=>{setInterviewMode("voice");setInterviewTarget(target);setResumeId(id);go("interview");}} />;
       case "plans":

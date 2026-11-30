@@ -27,8 +27,8 @@ if ($LASTEXITCODE -ne 0) {
     if ($LASTEXITCODE -ne 0) { throw '後端套件安裝失敗。' }
 }
 
-# 讀取用 [Environment]::SetEnvironmentVariable(..., 'User') 存過的設定（Neon 連線字串、Gemini 金鑰、寄信帳號）
-foreach ($name in 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'LLM_PROVIDER', 'GEMINI_MODEL', 'LLM_FALLBACK', 'NEON_DATABASE_URL', 'MAINSU_SMTP_USER', 'MAINSU_SMTP_PASSWORD') {
+# 讀取 Windows 使用者環境變數中的資料庫與模型服務設定。
+foreach ($name in 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'LLM_PROVIDER', 'GEMINI_MODEL', 'LLM_FALLBACK', 'NEON_DATABASE_URL') {
     if (-not (Get-Item "env:$name" -ErrorAction SilentlyContinue)) {
         $saved = [Environment]::GetEnvironmentVariable($name, 'User')
         if ($saved) { Set-Item "env:$name" $saved }

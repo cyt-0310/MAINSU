@@ -47,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File .\start-frontend.ps1
 
 | 資料 | 資料表 |
 |---|---|
-| 帳號、登入狀態、重設密碼驗證碼 | `users`、`auth_sessions`、`password_reset_codes` |
+| 帳號、登入狀態 | `users`、`auth_sessions` |
 | 面試報告與申請校系（網頁端） | `user_app_state` |
 | 備審 PDF、解析結果、題庫與檢索資料 | `web_portfolio_files`（程式：`web_store.py`；JSON 以 gzip 壓縮） |
 | 面試過程紀錄 | `web_interview_records` |
@@ -57,18 +57,6 @@ powershell -ExecutionPolicy Bypass -File .\start-frontend.ps1
 - 舊版只存在本機、但已標記擁有者的備審與面試，該帳號登入後會自動上傳一次。
 - Neon 免費版有 0.5 GB 空間。
 - 不要提交金鑰、真實備審或問答紀錄；`web_data/` 和 `outputs/` 都已列入 `.gitignore`。
-
-## 忘記密碼（Gmail 寄驗證碼）
-
-需要一個開了兩步驟驗證的 Gmail 帳號，並建立「應用程式密碼」（Google 帳戶 → 安全性 → 應用程式密碼）。
-複製應用程式密碼後，在 PowerShell 執行（存在 Windows 使用者環境變數，不放進專案）：
-
-```powershell
-[Environment]::SetEnvironmentVariable('MAINSU_SMTP_USER', '你的帳號@gmail.com', 'User')
-[Environment]::SetEnvironmentVariable('MAINSU_SMTP_PASSWORD', (Get-Clipboard).Trim(), 'User')
-```
-
-設定後重新執行 `start-backend.ps1`。驗證碼 15 分鐘內有效、可試 5 次、每分鐘最多寄一次；重設成功會登出所有電腦。
 
 ## API 一覽
 
@@ -107,8 +95,6 @@ powershell -ExecutionPolicy Bypass -File .\start-frontend.ps1
 | POST | `/api/auth/logout` | 登出 |
 | GET／PATCH | `/api/auth/me` | 目前使用者／修改姓名 `{name}` |
 | POST | `/api/auth/password` | `{currentPassword, newPassword}` 變更密碼，並登出其他電腦 |
-| POST | `/api/auth/forgot` | `{email}` 寄出 6 位數驗證碼（不論信箱是否註冊，回應都一樣） |
-| POST | `/api/auth/reset` | `{email, code, newPassword}` 用驗證碼重設密碼並登入 |
 | GET | `/api/me/state` | 取得同步的報告與校系 |
 | PUT | `/api/me/state/{reports\|targets}` | `{value: [...]}` 上傳同步資料 |
 

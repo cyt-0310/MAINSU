@@ -3462,17 +3462,30 @@
   display: flex;
   gap: 4px;
 }
+.password-group {
+  display: grid;
+  gap: 6px;
+}
 .password-field {
   position: relative;
 }
 .password-field input {
   width: 100%;
+  padding-inline-end: 48px;
 }
-.password-field svg {
+.password-toggle {
   position: absolute;
-  right: 13px;
-  top: 13px;
-  color: #9aa0af;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #626b7d;
+  cursor: pointer;
 }
 .check-label {
   display: flex !important;
@@ -3486,14 +3499,6 @@
 }
 .check-label a {
   color: #ce5e8b;
-}
-.forgot {
-  border: 0;
-  background: none;
-  color: #cc5f8b;
-  font-size: 13px;
-  justify-self: end;
-  margin-top: -8px;
 }
 .auth-switch {
   text-align: center;

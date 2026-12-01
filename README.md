@@ -1,103 +1,139 @@
-# MAINSU：備審個人化文字面試（前端＋後端）
+# MAINSU：備審個人化模擬面試（前端＋後端）
 
 | 資料夾 | 內容 |
 |---|---|
 | `MAINSU_web/` | 前端：React + Vite + Tailwind 網站 |
-| `MAINSU-upload/github-share/` | 後端：Python 3.12，PDF 解析、RAG、題庫、Gemini 評分與追問 |
-| `MAINSU-upload/github-share/integration_review/integrated/api_server.py` | 串接兩邊的 HTTP API（FastAPI） |
+| `github-share/` | **後端（目前使用的版本）**：Python 3.12，PDF 解析、RAG、題庫、Gemini 評分與追問。`start-backend.ps1` 執行的就是這一份 |
+| `github-share/integration_review/integrated/api_server.py` | 串接前後端的 HTTP API（Starlette） |
+| `MAINSU-upload/github-share/` | 舊版後端副本，**不要改這裡**。目前只用到其中的 `web_data/`（本機快取） |
 
-## 串接流程
+> 修改後端請改 `github-share/`。`MAINSU-upload/github-share/` 裡的程式沒有管理後台、通知等新功能。
 
-```
-網站「備審資料」上傳 PDF ──► POST /api/projects/{id}/files
-         「開始分析」     ──► parse_pdf.py 解析 → ai_services.prepare 建索引與題庫（背景執行，網頁每 2 秒更新狀態）
-網站「備審分析」         ◄── events.structured.json、topics.json
-網站「模擬面試」文字作答 ──► InterviewSession（相關度、完整度、重述、追問）
-網站「面試報告」         ◄── 面試紀錄 snapshot
-```
+## 在新電腦上安裝與啟動（Windows）
 
-開發時前端的 `/api` 由 Vite 自動轉送到 `http://127.0.0.1:8000`（設定在 `MAINSU_web/vite.config.ts`）。
+### 1. 需要的軟體
 
-## 啟動（Windows PowerShell，開兩個視窗）
+- Python 3.12
+- Node.js LTS（含 npm）
 
-在 `MAINSU-main` 資料夾：
+### 2. 一次性設定（存在 Windows 使用者環境變數，不要放進專案）
 
 ```powershell
-# 視窗 1：後端。第一次會建立 .venv 並安裝套件；會提示貼上自己的 Gemini 金鑰
-powershell -ExecutionPolicy Bypass -File .\start-backend.ps1
+# Neon 資料庫連線字串：所有人要用同一個，請向管理者私下索取，不要貼到 GitHub 或群組
+[Environment]::SetEnvironmentVariable('NEON_DATABASE_URL', '<連線字串>', 'User')
 
-# 視窗 2：前端
-powershell -ExecutionPolicy Bypass -File .\start-frontend.ps1
+# Gemini 金鑰：AI 分析與評分使用，每個人可以用自己的
+[Environment]::SetEnvironmentVariable('GEMINI_API_KEY', '<金鑰>', 'User')
 ```
 
-開啟 http://localhost:8443 → 「備審資料」→ 先按 **使用虛構範例** 測試整個流程 → 「查看分析結果」→「前往面試準備」→「開始面試」。
+設定後請**重新開啟 PowerShell**。
 
-- 第一次分析與第一次面試需要下載嵌入／相關度模型，會比較久。
-- PDF 解析（Docling + EasyOCR）較慢，一份 PDF 可能需要數分鐘。
-- 作答：輸入文字後按 **Enter 送出**，**Shift + Enter 換行**；時間到會自動送出目前文字。
+### 3. 啟動
+
+在 `MAINSU-main` 資料夾執行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\start-all.ps1
+```
+
+會開兩個視窗（後端 http://127.0.0.1:8000、前端 http://127.0.0.1:8445），約 15 秒後自動打開網頁。要停止時關掉那兩個視窗。
+
+- 第一次執行會建立 `.venv` 並安裝套件（PDF 解析套件較大，需要幾分鐘）。
+- 後端啟動時會檢查 Neon 連線與資料表，出現 `Neon connection and MAINSU tables verified.` 代表連線成功。
+- 也可以分開啟動：`start-backend.ps1`（後端）、`start-frontend.ps1`（前端）。
+
+> **沒有設定 `NEON_DATABASE_URL` 時**，後端會以單機模式執行，資料只存在本機；管理後台、通知、備審刪除申請與面試扣點都無法使用。
+
+## 功能總覽
+
+| 功能 | 說明 |
+|---|---|
+| 帳號 | 註冊、登入、修改姓名。密碼以 PBKDF2 雜湊儲存（舊版的 scrypt 雜湊在第一次登入成功時自動轉換） |
+| 申請校系 | 每個帳號最多 6 組 |
+| 備審資料 | 上傳 PDF（學習歷程自述必傳 1 份、多元表現最多 10 份、課程學習成果最多 3 份，每份 ≤ 5 MB），背景解析並產生題庫 |
+| 模擬面試 | 語音或文字作答，依回答完整度動態追問，最多 15 題、20 分鐘 |
+| 面試報告 | 完整度、相關度、一致性、口語表達（語音）加權總分與等第，逐題建議 |
+| 點數 | **每開始一場新的模擬面試扣 1 點**；接續未完成的面試不扣；快速基礎練習免費。點數不足無法開始 |
+| 備審刪除申請 | 使用者填寫原因申請刪除，管理者審核；**每個帳號最多刪除 3 次**（以核准次數計算） |
+| 通知鈴鐺 | 點數調整、刪除申請、審核結果都會通知；點選通知會跳到相關頁面 |
+| 使用說明 | 左側欄「使用說明」，給一般使用者看的操作說明與常見問題 |
+| 管理後台 | 只有管理者看得到，見下方 |
+
+## 管理者
+
+管理者身分存在資料庫 `users.is_admin`，換任何電腦登入都一樣。管理者的左側欄會多出「管理後台」：
+
+- **使用者**：查看所有使用者、每場面試的逐題回答與完整報告（唯讀）。
+- **點數**：為使用者加點或扣點（需填原因），對方會收到通知；所有異動記錄在 `point_transactions`。
+- **備審刪除申請**：同意或不同意（不同意必須填寫說明）。同意後會刪除該校系的備審原檔、解析結果與題庫；與其他校系共用的 PDF 會先移交給該校系；分析資料若已被面試紀錄使用則保留。
+- **設定管理者**：在使用者頁面設定或移除他人的管理者身分（不能移除自己的）。
+
+新增第一位管理者請直接在 Neon 執行：
+
+```sql
+UPDATE public.users SET is_admin = true WHERE email = '<電子郵件>';
+```
 
 ## 資料存放（Neon 資料庫）
 
-所有資料都以 Neon 為準，所以任何一台電腦執行 `start-all.ps1`、登入同一個帳號，看到的內容都一樣。
-每台電腦都要設定同一個 `NEON_DATABASE_URL`（一次性，存在 Windows 使用者環境變數，不放進專案）：
-
-```powershell
-[Environment]::SetEnvironmentVariable('NEON_DATABASE_URL', (Get-Clipboard).Trim(), 'User')
-```
+所有資料都以 Neon 為準，任何一台電腦連到同一個 `NEON_DATABASE_URL`、登入同一個帳號，看到的內容都一樣。
 
 | 資料 | 資料表 |
 |---|---|
-| 帳號、登入狀態 | `users`、`auth_sessions` |
-| 面試報告與申請校系（網頁端） | `user_app_state` |
-| 備審 PDF、解析結果、題庫與檢索資料 | `web_portfolio_files`（程式：`web_store.py`；JSON 以 gzip 壓縮） |
-| 面試過程紀錄 | `web_interview_records` |
+| 帳號、點數餘額、管理者、已刪除備審次數 | `users`（`point_balance`、`is_admin`、`portfolio_self_delete_count`） |
+| 登入狀態（30 天，瀏覽器只拿到 HttpOnly cookie，資料庫存 SHA-256） | `web_login_sessions` |
+| 申請校系 | `applications`、`departments` |
+| 備審 PDF、解析結果、題庫與檢索資料（JSON 以 gzip 壓縮） | `web_portfolio_files`；分析結果另存 `portfolios`、`documents`、`events`、`retrieval_chunks` 等 |
+| 面試過程與報告 | `interview_sessions`、`interview_questions`、`answers`、`reports` 等 |
+| 點數異動（管理者調整、面試扣點） | `point_transactions` |
+| 通知鈴鐺 | `user_notifications` |
+| 備審刪除申請 | `web_portfolio_deletion_requests`（同步寫入 `portfolio_deletion_requests`，審核結果同步寫入 `notifications`，兩邊 id 相同） |
 
-- `MAINSU-upload/github-share/web_data/` 只是本機副本：檔案寫入後立刻上傳，讀取前若資料庫有較新的版本就先下載。可以整個刪掉，需要時會自動從資料庫取回。
+- 新增的資料表與欄位定義在 `github-share/integration_review/integrated/postgres_schema.sql`。使用同一個 Neon 時不需要另外執行；後端第一次用到時也會自動建立通知與刪除申請的資料表。
+- `MAINSU-upload/github-share/web_data/` 只是本機快取，可以整個刪掉，需要時會自動從資料庫取回。
 - 備審分析在上傳的那台電腦執行，每分鐘回報一次進度；其他電腦超過 15 分鐘沒收到進度才會顯示「分析已中斷」。
-- 舊版只存在本機、但已標記擁有者的備審與面試，該帳號登入後會自動上傳一次。
 - Neon 免費版有 0.5 GB 空間。
 - 不要提交金鑰、真實備審或問答紀錄；`web_data/` 和 `outputs/` 都已列入 `.gitignore`。
 
 ## API 一覽
 
-| 方法 | 路徑 | 說明 |
-|---|---|---|
-| GET | `/api/health` | 模型服務與金鑰是否設定 |
-| POST | `/api/projects` | 建立備審專案 |
-| GET | `/api/projects/{id}` | 狀態、檔案；完成後含事件與題庫 |
-| POST | `/api/projects/{id}/files` | 上傳 PDF（≤ 5MB） |
-| DELETE | `/api/projects/{id}/files/{fileId}` | 移除 PDF |
-| POST | `/api/projects/{id}/analyze` | 解析＋產生題庫（背景） |
-| POST | `/api/projects/{id}/demo` | 改用虛構範例分析 |
-| POST | `/api/projects/{id}/interviews` | 開始面試，回傳第一題 |
-| POST | `/api/interviews/{sid}/answer` | 送出回答 `{answer, timed_out}`，回傳分析與下一題 |
-| POST | `/api/interviews/{sid}/end` | 提前結束 |
-| GET | `/api/interviews/{sid}/report` | 面試報告 |
-
-分析回答時若模型服務出錯，後端會還原狀態，網頁可直接「重新送出」，不會重複記錄。
-
-## 帳號（註冊／登入）
-
-帳號存在 Neon 的 `users`，登入狀態存在 `auth_sessions`（30 天，瀏覽器只拿到 HttpOnly cookie，資料庫存它的 SHA-256）。
-程式在 `integration_review/integrated/web_auth.py`，需要 `NEON_DATABASE_URL`。
-
-- 密碼以 scrypt 雜湊後儲存，不會存明碼。
-- 面試報告與申請校系會同步到 `user_app_state`，在別台電腦登入後自動載回。
-- 登出會清除這台電腦上的個人資料。
-- 備審與面試都綁定帳號：每個人只看得到、只能取用自己的；同一校系每個帳號各能上傳一次。未登入的請求一律回 401。
-- 備審與面試都存在 Neon（見下方「資料存放」），換電腦登入也看得到。
-- 綁定前上傳、沒有記錄擁有者的舊備審與舊面試，任何帳號都看不到。
+除了 `/api/health` 與 `/api/account/*`，所有 API 都需要登入（未登入回 401）。
 
 | 方法 | 路徑 | 說明 |
 |---|---|---|
-| POST | `/api/auth/register` | `{name, email, password}` 註冊並登入 |
-| POST | `/api/auth/login` | `{email, password}` 登入 |
-| POST | `/api/auth/logout` | 登出 |
-| GET／PATCH | `/api/auth/me` | 目前使用者／修改姓名 `{name}` |
-| POST | `/api/auth/password` | `{currentPassword, newPassword}` 變更密碼，並登出其他電腦 |
-| GET | `/api/me/state` | 取得同步的報告與校系 |
-| PUT | `/api/me/state/{reports\|targets}` | `{value: [...]}` 上傳同步資料 |
+| GET | `/api/health` | 服務狀態與資料儲存方式 |
+| POST | `/api/account/register` | `{name, email, password}` 註冊並登入 |
+| POST | `/api/account/login` | `{email, password}` 登入 |
+| POST | `/api/account/logout` | 登出 |
+| GET／PATCH | `/api/account/me` | 目前使用者（含點數、是否為管理者）／修改 `{name}` 或 `{targets}` |
+| GET／POST | `/api/portfolios` | 列出備審／上傳新校系備審（multipart） |
+| POST | `/api/portfolios/{id}/retry` | 重新分析原檔 |
+| GET | `/api/portfolios/{id}/files/{fileId}` | 下載備審 PDF |
+| GET／POST | `/api/portfolio-deletions` | 自己的刪除申請與剩餘次數／送出 `{portfolio, reason}` |
+| POST | `/api/voice-interviews` | 開始（或接續）面試；新面試扣 1 點 |
+| GET／POST | `/api/voice-interviews/{sid}` | 面試狀態／送出回答 |
+| POST | `/api/voice-interviews/{sid}/review` | 產生逐題 AI 評分 |
+| GET | `/api/voice-interviews/{sid}/progress` | 評分進度 |
+| GET | `/api/voice-interviews/active` | 未完成的面試 |
+| GET | `/api/voice-interviews/history` | 已完成的面試報告 |
+| POST | `/api/voice-interviews/free-report` | 儲存快速基礎練習的紀錄 |
+| GET | `/api/notifications` | 通知與未讀數 |
+| POST | `/api/notifications/read` | 全部標為已讀 |
 
-## 尚未串接（仍為介面展示）
+管理者專用（非管理者回 403）：
 
-總覽、申請資料、帳號設定中的「刪除帳號」，以及免費版面試／報告。語音、攝影機、口語表達與面部分析在後端沒有對應功能，目前只支援文字作答。
+| 方法 | 路徑 | 說明 |
+|---|---|---|
+| GET | `/api/admin/users` | 所有使用者與統計 |
+| GET | `/api/admin/users/{uid}/interviews` | 使用者的面試紀錄 |
+| GET／POST | `/api/admin/users/{uid}/points` | 點數紀錄／調整 `{delta, reason}` |
+| POST | `/api/admin/users/{uid}/role` | 設定管理者 `{isAdmin}` |
+| GET | `/api/admin/deletions` | 所有刪除申請 |
+| POST | `/api/admin/deletions/{rid}` | 審核 `{approve, note}` |
+
+## 尚未完成
+
+- 忘記密碼／重設密碼（使用說明已預先寫入，標示「即將開放」）。
+- 購買方案的線上付款；目前點數由管理者手動調整。
+- 刪除帳號。
+- 面部行為分析（介面保留欄位，顯示「未評估」）。

@@ -13,13 +13,14 @@ type Portfolio = {
   id: string;
   school: string;
   department: string;
+  submittedAt: string;
   status: "queued" | "parsing" | "analyzing" | "ready" | "failed";
   message: string;
   files: { id: string; name: string; category: Category; size: number }[];
 };
 
-type DeletionUsage = {used:number;pending:number;limit:number};
-type DeletionRequest = {id:string;portfolio:string;reason:string;status:"pending"|"approved"|"rejected";adminNote:string|null;requestedAt:string;handledAt:string|null};
+type DeletionUsage = {used:number;limit:number};
+type DeletionRequest = {id:string;portfolio:string;reason:string;status:"pending"|"approved"|"rejected";adminNote:string|null;deleteError:string|null;requestedAt:string;handledAt:string|null};
 
 const emptyDraft: Draft = { statement: [], activities: [], coursework: [] };
 const pending = (portfolio: Portfolio) => ["queued", "parsing", "analyzing"].includes(portfolio.status);
@@ -69,17 +70,21 @@ export function PortfolioManager({ applicationTargets }: { applicationTargets: A
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [deletions, setDeletions] = useState<Record<string, DeletionRequest>>({});
-  const [deleteUsage, setDeleteUsage] = useState<DeletionUsage>({used:0,pending:0,limit:3});
+  const [deleteUsage, setDeleteUsage] = useState<DeletionUsage>();
+  const [deletionLoadError, setDeletionLoadError] = useState("");
   const [deleting, setDeleting] = useState<Portfolio>();
   const [deleteReason, setDeleteReason] = useState("");
   const [deleteError, setDeleteError] = useState("");
   const [deleteSaving, setDeleteSaving] = useState(false);
+  const [deleteSuccess, setDeleteSuccess] = useState("");
   const selected = records?.find((portfolio) => portfolio.id === active);
   const duplicate = records?.find((portfolio) => sameTarget(portfolio, target));
   const savedTargets = applicationTargets.filter((entry, index) =>
     applicationTargets.findIndex((candidate) => sameTarget(candidate, entry)) === index);
   const selectedTarget = savedTargets.findIndex((entry) => sameTarget(entry, target));
   const polling = records?.some(pending) ?? false;
+  const awaitingDeletion = Object.values(deletions).some(request => request.status === "pending");
+  const remainingDeletes = deleteUsage ? deleteUsage.limit - deleteUsage.used : 0;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -87,13 +92,18 @@ export function PortfolioManager({ applicationTargets }: { applicationTargets: A
       try {
         const [list, requests] = await Promise.all([
           readApi<Portfolio[]>("/api/portfolios", { signal: controller.signal }),
-          readApi<DeletionUsage & {requests:DeletionRequest[]}>("/api/portfolio-deletions", { signal: controller.signal }).catch(() => null),
+          readApi<DeletionUsage & {requests:DeletionRequest[]}>("/api/portfolio-deletions", { signal: controller.signal })
+            .catch((failure) => {
+              if (!controller.signal.aborted) setDeletionLoadError(errorText(failure));
+              return null;
+            }),
         ]);
         if (!controller.signal.aborted) {
           setRecords(list);
           if (requests) {
             setDeletions(Object.fromEntries(requests.requests.map(r => [r.portfolio, r])));
-            setDeleteUsage({used:requests.used,pending:requests.pending,limit:requests.limit});
+            setDeleteUsage({used:requests.used,limit:requests.limit});
+            setDeletionLoadError("");
           }
           setLoadError("");
         }
@@ -102,12 +112,12 @@ export function PortfolioManager({ applicationTargets }: { applicationTargets: A
       }
     }
     void load();
-    const timer = polling ? window.setInterval(load, 2000) : undefined;
+    const timer = polling || awaitingDeletion ? window.setInterval(load, polling ? 2000 : 15_000) : undefined;
     return () => {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [polling, refresh]);
+  }, [polling, awaitingDeletion, refresh]);
 
   function addFiles(category: (typeof categories)[number], files: File[]) {
     if (!files.length) return;
@@ -178,22 +188,34 @@ export function PortfolioManager({ applicationTargets }: { applicationTargets: A
 
   async function submitDelete(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!deleting || deleteSaving) return;
+    if (!deleting || !deleteUsage || deleteSaving) return;
+    const submission = deleting;
+    const selfService = remainingDeletes > 0;
     const reason = deleteReason.trim();
-    if (reason.length < 2) { setDeleteError("請填寫刪除原因（至少 2 個字）。"); return; }
+    if (!selfService && reason.length < 2) { setDeleteError("請填寫刪除原因（至少 2 個字）。"); return; }
     setDeleteSaving(true);
     setDeleteError("");
     try {
-      const created = await readApi<DeletionRequest>("/api/portfolio-deletions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ portfolio: deleting.id, reason }),
-      });
-      setDeletions(current => ({ ...current, [created.portfolio]: created }));
-      setDeleteUsage(current => ({ ...current, pending: current.pending + 1 }));
+      const payload = { portfolio: submission.id, submittedAt: submission.submittedAt };
+      const headers = { "Content-Type": "application/json" };
+      if (selfService) {
+        const usage = await readApi<DeletionUsage>("/api/portfolio-deletions", {
+          method: "DELETE", headers, body: JSON.stringify(payload),
+        });
+        setDeleteUsage(usage);
+        setRecords(current => current?.filter(record => record.id !== submission.id || record.submittedAt !== submission.submittedAt));
+        setActive(undefined);
+        setDeleteSuccess(`${submission.school} · ${submission.department} 的備審資料已刪除，現在可以重新上傳。`);
+      } else {
+        const created = await readApi<DeletionRequest>("/api/portfolio-deletions", {
+          method: "POST", headers, body: JSON.stringify({ ...payload, reason }),
+        });
+        setDeletions(current => ({ ...current, [created.portfolio]: created }));
+      }
       setDeleting(undefined);
+      setRefresh(current => current + 1);
     } catch (failure) {
-      setDeleteError(errorText(failure));
+      setDeleteError(`${selfService ? "刪除失敗" : "申請失敗"}：${errorText(failure)}`);
     } finally {
       setDeleteSaving(false);
     }
@@ -210,6 +232,7 @@ export function PortfolioManager({ applicationTargets }: { applicationTargets: A
         <button className="portfolio-primary" type="button" disabled={!records} onClick={startAdding}><PortfolioIcon kind="plus"/> 新增校系備審</button>
       </section>
       {loadError&&<div className="portfolio-panel portfolio-load-error" role="alert">{loadError}<button type="button" onClick={()=>setRefresh(n=>n+1)}>重新載入</button></div>}
+      {deleteSuccess&&<div className="portfolio-confirmation" role="status">{deleteSuccess}</div>}
       {!loadError&&!records&&<section className="portfolio-panel" role="status">載入校系中…</section>}
       {records?.length===0&&<section className="portfolio-panel portfolio-empty"><span className="portfolio-hero-icon"><PortfolioIcon kind="upload"/></span><h3>尚未上傳備審資料</h3><p>新增申請校系的備審文件，開始準備個人化面試。</p><button className="portfolio-primary" type="button" onClick={startAdding}><PortfolioIcon kind="plus"/> 上傳備審資料</button></section>}
       {!!records?.length&&<div className={`portfolio-browser ${selected?'has-selection':''}`}>
@@ -218,24 +241,28 @@ export function PortfolioManager({ applicationTargets }: { applicationTargets: A
             <span className="portfolio-school-icon"><PortfolioIcon kind="school"/></span><span className="portfolio-school-content"><strong>{record.school}</strong><span>{record.department}</span><span className="portfolio-school-meta"><StatusPill status={record.status}/><small>{record.files.length} 份文件</small>{deletions[record.id]?.status==="pending"&&<span className="portfolio-delete-tag">刪除審核中</span>}</span></span><PortfolioIcon kind="chevron"/>
           </button>)}</div>
         </section>
-        {selected&&<section className="portfolio-panel portfolio-detail"><div className="portfolio-detail-head"><div><small>備審文件</small><h2>{selected.school}</h2><p>{selected.department}</p></div><div className="portfolio-detail-actions"><StatusPill status={selected.status}/>{deletions[selected.id]?.status==="pending"?<span className="portfolio-delete-tag">刪除審核中</span>:deleteUsage.used>=deleteUsage.limit?<span className="portfolio-delete-tag muted" title={`每個帳號最多可刪除 ${deleteUsage.limit} 次備審`}>已達刪除上限</span>:<button type="button" className="portfolio-delete-button" onClick={()=>openDelete(selected)}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>申請刪除</button>}</div></div>
-          {deletions[selected.id]?.status==="pending"&&<div className="portfolio-delete-notice" role="status"><strong>已送出刪除申請，等待管理者審核</strong><p>申請時間：{new Date(deletions[selected.id].requestedAt).toLocaleString("zh-TW",{dateStyle:"medium",timeStyle:"short"})}</p><p>原因：{deletions[selected.id].reason}</p></div>}
+        {selected&&<section className="portfolio-panel portfolio-detail"><div className="portfolio-detail-head"><div><small>備審文件</small><h2>{selected.school}</h2><p>{selected.department}</p></div><div className="portfolio-detail-actions"><StatusPill status={selected.status}/>{deletions[selected.id]?.status==="pending"?<span className="portfolio-delete-tag">刪除審核中</span>:<button type="button" className="portfolio-delete-button" disabled={!deleteUsage || !!deletionLoadError} onClick={()=>openDelete(selected)}>{deleteUsage && remainingDeletes === 0 ? "申請刪除" : "刪除備審"}</button>}</div></div>
+          {deletionLoadError&&<div className="portfolio-load-error" role="alert">{deletionLoadError}<button type="button" onClick={()=>setRefresh(n=>n+1)}>重新載入</button></div>}
+          {deletions[selected.id]?.status==="pending"&&<div className="portfolio-delete-notice" role="status"><strong>{deletions[selected.id].deleteError ? "管理員刪除失敗，等待重新處理" : "已送出刪除申請，等待管理員處理"}</strong><p>申請時間：{new Date(deletions[selected.id].requestedAt).toLocaleString("zh-TW",{dateStyle:"medium",timeStyle:"short"})}</p><p>原因：{deletions[selected.id].reason}</p></div>}
           {deletions[selected.id]?.status==="rejected"&&<div className="portfolio-delete-notice rejected" role="status"><strong>上次的刪除申請未通過</strong>{deletions[selected.id].adminNote&&<p>管理者說明：{deletions[selected.id].adminNote}</p>}<p>如仍需刪除，可以再次申請。</p></div>}
           {pending(selected)&&<div className="portfolio-processing" role="status"><span className="portfolio-spinner"/>{statusLabels[selected.status]}…</div>}
-          {selected.status==='failed'&&<div className="portfolio-processing failed" role="status">分析未完成，請重試。<button type="button" className="portfolio-primary" disabled={!!retrying} onClick={()=>retry(selected)}>{retrying?'重新分析中…':'重新分析原檔'}</button></div>}
+          {selected.status==='failed'&&<div className="portfolio-processing failed" role="status">{selected.message || "分析未完成，請重試。"}<button type="button" className="portfolio-primary" disabled={!!retrying} onClick={()=>retry(selected)}>{retrying?'重新分析中…':'重新分析原檔'}</button></div>}
           {categories.map(({id,label})=>{const files=selected.files.filter(f=>f.category===id);return <div className="portfolio-file-group" key={id}><div className="portfolio-section-heading"><h3>{label}</h3><span className="portfolio-count">{files.length} 份</span></div>{files.length?<ul className="portfolio-file-list">{files.map(file=><li key={file.id}><span className="portfolio-pdf-icon">PDF</span><div className="portfolio-file-name"><strong>{file.name}</strong><small>{fileSize(file.size)}</small></div><a className="portfolio-file-link" href={`/api/portfolios/${selected.id}/files/${file.id}`}>查看 <PortfolioIcon kind="chevron"/></a></li>)}</ul>:<div className="portfolio-empty-category">未提供</div>}</div>;})}
         </section>}
       </div>}
-      {deleting&&<div className="portfolio-modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!deleteSaving)setDeleting(undefined);}}>
+      {deleting&&deleteUsage&&<div className="portfolio-modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!deleteSaving)setDeleting(undefined);}}>
         <form className="portfolio-modal" role="dialog" aria-modal="true" aria-labelledby="delete-title" onSubmit={submitDelete}>
-          <h2 id="delete-title">申請刪除備審資料</h2>
+          <h2 id="delete-title">{remainingDeletes > 0 ? "刪除備審資料" : "申請刪除備審資料"}</h2>
           <p className="portfolio-modal-target">{deleting.school} · {deleting.department}（{deleting.files.length} 份文件）</p>
-          <p className="portfolio-modal-hint">送出後由管理者審核。核准後會刪除這個校系的備審原檔與分析資料，刪除後可以重新上傳；審核結果會通知你。</p>
-          <p className="portfolio-modal-quota">每個帳號最多可刪除 <b>{deleteUsage.limit}</b> 次備審，你已刪除 <b>{deleteUsage.used}</b> 次{deleteUsage.pending>0?`，另有 ${deleteUsage.pending} 筆審核中`:""}。</p>
-          <label htmlFor="delete-reason">刪除原因（必填）</label>
-          <textarea id="delete-reason" rows={4} maxLength={500} autoFocus value={deleteReason} placeholder="例如：上傳錯檔案、資料需要更新、不再申請此校系" onChange={e=>{setDeleteReason(e.target.value);setDeleteError("");}}/>
-          <div className="portfolio-modal-meta"><span role="alert">{deleteError}</span><small>{deleteReason.trim().length}/500</small></div>
-          <div className="portfolio-modal-actions"><button type="button" className="portfolio-secondary" disabled={deleteSaving} onClick={()=>setDeleting(undefined)}>取消</button><button type="submit" className="portfolio-danger" disabled={deleteSaving||deleteReason.trim().length<2}>{deleteSaving?"送出中…":"送出申請"}</button></div>
+          <p className="portfolio-modal-quota">剩餘自助刪除 <b>{remainingDeletes} / {deleteUsage.limit}</b> 次，各校系共用。</p>
+          <p className="portfolio-modal-hint">刪除範圍包含此校系的 PDF、解析結果、結構化事件、候選技能和 RAG 檢索資料。與其他校系共用的內容會保留供該校系使用。刪除成功後可重新上傳。</p>
+          {remainingDeletes > 0 ? <p className="portfolio-modal-hint">刪除無法復原，成功後扣除 1 次自助刪除次數。</p> : <>
+            <p className="portfolio-modal-hint">自助刪除次數已用完，請填寫原因。管理員刪除後，系統會通知你。</p>
+            <label htmlFor="delete-reason">刪除原因（必填）</label>
+            <textarea id="delete-reason" rows={4} maxLength={500} disabled={deleteSaving} value={deleteReason} onChange={e=>{setDeleteReason(e.target.value);setDeleteError("");}}/>
+          </>}
+          <div className="portfolio-modal-meta"><span role="alert">{deleteError}</span>{remainingDeletes === 0 && <small>{deleteReason.trim().length}/500</small>}</div>
+          <div className="portfolio-modal-actions"><button type="button" className="portfolio-secondary" disabled={deleteSaving} onClick={()=>setDeleting(undefined)}>取消</button><button type="submit" className="portfolio-danger" disabled={deleteSaving || (remainingDeletes === 0 && deleteReason.trim().length < 2)}>{remainingDeletes > 0 ? (deleteSaving ? "刪除中…" : "確認刪除") : (deleteSaving ? "送出中…" : "送出申請")}</button></div>
         </form>
       </div>}
     </>:<form className="portfolio-panel portfolio-upload-form" onSubmit={submit}>

@@ -8,6 +8,7 @@ import json
 import logging
 from pathlib import Path
 import re
+from shutil import copyfile, copytree
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -23,7 +24,7 @@ from starlette.routing import Route
 
 from ai_services import prepare
 from bridge import load_portfolio_events
-from evidence import SentenceEmbedder
+from evidence import NoUsableEvents, SentenceEmbedder
 from interview_gap_detection.llm_client import get_client, get_model
 from web_accounts import workspace
 import web_postgres as pg
@@ -184,6 +185,32 @@ def queue_analysis(directory):
         JOBS[directory] = POOL.submit(analyze, directory, user_id)
 
 
+def parse_document(original, destination):
+    # Windows workspace paths can exceed the limits of native PDF and OCR libraries.
+    with TemporaryDirectory(prefix='mainsu-parse-') as temp:
+        staging = Path(temp)
+        input_pdf = staging / 'input.pdf'
+        output = staging / 'output'
+        copyfile(original, input_pdf)
+        # The backend may add pgAdmin's packages to PYTHONPATH for psycopg.
+        # The parser needs the Pillow and Docling versions in this virtual environment.
+        result = subprocess.run([
+            sys.executable, '-E', '-X', 'utf8', str(ROOT / 'docling_pdf' / 'parse_pdf.py'),
+            input_pdf.name, '--output', output.name,
+        ], cwd=staging, timeout=600, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            encoding='utf-8', errors='replace')
+        if result.returncode:
+            lines = result.stderr.strip().splitlines()
+            detail = lines[-1][:500] if lines else 'no diagnostic output'
+            raise RuntimeError(f'PDF parser exited with status {result.returncode}: {detail}')
+        load_portfolio_events(next(output.glob('*.events.json')))
+        # Publish atomically even if the Windows temporary directory is on a different drive.
+        with TemporaryDirectory(prefix='.parse-', dir=destination.parent) as cache:
+            ready = Path(cache) / 'parsed'
+            copytree(output, ready)
+            ready.rename(destination)
+
+
 def analyze(directory, user_id=None):
     record = read_json(directory / 'submission.json')
     parsed = []
@@ -194,14 +221,7 @@ def analyze(directory, user_id=None):
             original = document_path(directory, document)
             destination = original.parent / f'parsed-{original.stem}'
             if not destination.exists():
-                with TemporaryDirectory(prefix='.parse-', dir=directory) as temp:
-                    output = Path(temp) / 'parsed'
-                    subprocess.run([
-                        sys.executable, '-X', 'utf8', str(ROOT / 'docling_pdf' / 'parse_pdf.py'),
-                        str(original), '--output', str(output),
-                    ], check=True, timeout=600, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    load_portfolio_events(next(output.glob('*.events.json')))
-                    output.rename(destination)
+                parse_document(original, destination)
             if user_id is not None:
                 pg.persist_portfolio(original.parent, pg.files_in(destination), user_id)
             portfolio = load_portfolio_events(next(destination.glob('*.events.json')))
@@ -238,6 +258,9 @@ def analyze(directory, user_id=None):
             with pg.connect() as conn:
                 portfolio_id = pg.ensure_portfolio(conn, user_id, record, identity)
                 save_parsed_portfolio(conn, user_id, portfolio_id, record, parsed, prepared, pg.jsonb)
+    except NoUsableEvents:
+        set_status(directory, 'failed', '這組備審未找到可用的學習事件。請確認是否上傳了正確的校系備審 PDF。若需要換檔，請先刪除這組備審再重新上傳。', user_id)
+        return
     except Exception:
         log.exception('Portfolio event analysis failed')
         set_status(directory, 'failed', 'PDF 已解析，無法完成事件整理或出題。請確認 AI 服務及模型設定後重試。', user_id)

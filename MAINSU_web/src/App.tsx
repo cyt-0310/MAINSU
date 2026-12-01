@@ -5,6 +5,7 @@ import { VoiceInterview, VoiceHistory, ResumeInterviews, pendingFreeReports, typ
 import { monitorAudio } from "./speechMetrics";
 import { scores, grade, oralParts, mean, isTextSession, scoreWeights } from "./reportScores";
 import { FollowupAnalysis } from "./FollowupAnalysis";
+import { FaceAnalysisReportPreview, FaceAnalysisSetup } from "./FaceAnalysisPreview";
 import { reportText } from "./reportText";
 import { SearchSelect, schoolCatalog, schoolNames } from "./SchoolSearch";
 import { AdminPanel, openAdminTab } from "./Admin";
@@ -23,7 +24,6 @@ type Page =
   | "analysis"
   | "prepare"
   | "interview"
-  | "freeInterview"
   | "report"
   | "freeReport"
   | "history"
@@ -56,6 +56,7 @@ type IconName =
   | "trash"
   | "refresh"
   | "eye"
+  | "eyeOff"
   | "list"
   | "grid"
   | "edit"
@@ -436,10 +437,10 @@ function Landing({ go }: { go: (page: Page) => void }) {
             </div>
             <div className="trust-row">
               <span>
-                <Icon name="check" size={16} /> 免費版每日 3 次
+                <Icon name="check" size={16} /> 依校系與備審出題
               </span>
               <span>
-                <Icon name="check" size={16} /> 免費版每場最多 15 分鐘
+                <Icon name="check" size={16} /> 支援語音與文字作答
               </span>
               <span>
                 <Icon name="chart" size={16} /> 面試後查看逐題回饋
@@ -534,7 +535,7 @@ function Landing({ go }: { go: (page: Page) => void }) {
                 <Icon name="chart" size={26} />
               </span>
               <h3>個人化分析報告</h3>
-              <p>提供作答優點、一致性檢核與改善建議。總分依完整度 45%、相關度 25%、一致性 20%、口語表達 10% 計算，面部行為另列分析。</p>
+              <p>報告提供逐題改善建議。語音版依完整度、相關度、一致性與口語表達評分，文字版依前三項評分。</p>
               <div className="score-bars">
                 <span>
                   <i style={{ width: "86%" }} />
@@ -558,7 +559,7 @@ function Landing({ go }: { go: (page: Page) => void }) {
           <div className="steps">
             {[
               ["01", "登入並選擇校系", "登入後選擇要練習的學校與科系。", "school"],
-              ["02", "選擇練習方式", "免費版使用基本題庫。個人化面試需提供學習歷程自述，可選附多元表現與課程學習成果。每檔限 PDF、5 MB 以內。", "upload"],
+              ["02", "選擇練習方式", "個人化面試需提供學習歷程自述，可選附多元表現與課程學習成果。每檔限 PDF、5 MB 以內。", "upload"],
               ["03", "進行模擬面試", "從自我介紹開始，依序回答主問題和追問。", "mic"],
               ["04", "取得分析報告", "查看逐題切題提醒、作答優點及改善建議。", "chart"],
             ].map((s, i) => (
@@ -578,9 +579,9 @@ function Landing({ go }: { go: (page: Page) => void }) {
         <section className="section plans-section" id="plans">
           <div className="section-heading">
             <Badge tone="blue">選擇方案</Badge>
-            <h2>個人化面試與免費練習</h2>
+            <h2>個人化模擬面試</h2>
           </div>
-          <div className="pricing-grid">
+          <div className="pricing-grid pricing-grid-personalized">
             <Card className="price-card featured">
               <Badge tone="purple">付費版</Badge>
               <h3>個人化備審模擬面試</h3>
@@ -590,10 +591,10 @@ function Landing({ go }: { go: (page: Page) => void }) {
                 {[
                   pointPackages.map(({ points, bonus }) => `買 ${points} 點送 ${bonus} 點，共 ${points + bonus} 點`).join("，"),
                   "每人最多上傳 6 組備審資料，可沿用既有資料",
-                  "每場 10～20 分鐘，2～3 個大主題，最多 15 題（含追問）",
+                  "每場以 20 分鐘為基準，包含自介和 1～2 個學習歷程主題",
                   "每單元 1 題主問題、最多 2 次動態追問，自我介紹最多追問 1 次",
                   "檢核回答與備審的一致性，提供加權總分、A～E 等第與逐題改善建議",
-                  "報告另列面部行為分析，總分只採計四項評分指標",
+                  "語音面試可選擇攝影機預覽，面部分析尚未開放",
                 ].map((x) => (
                   <li key={x}>
                     <Icon name="check" size={16} />
@@ -602,41 +603,16 @@ function Landing({ go }: { go: (page: Page) => void }) {
                 ))}
               </ul>
             </Card>
-            <Card className="price-card">
-              <Badge tone="gray">免費版</Badge>
-              <h3>基礎模擬面試</h3>
-              <p>適合第一次熟悉面試流程</p>
-              <strong className="price">NT$ 0</strong>
-              <Button variant="secondary" onClick={() => go("register")}>
-                免費開始
-              </Button>
-              <ul>
-                {[
-                  "每帳號每日 3 次，每場最多 15 分鐘",
-                  "固定自我介紹 1 題、校系常見題 2～3 題",
-                  "依回答關鍵字追問，自我介紹最多 1 次，其他單元最多 2 次",
-                  "使用麥克風作答，鏡頭關閉",
-                  "逐題提供切題提醒、1 項優點與 1 項改善建議",
-                  "使用系統題庫，報告省略加權總分與 A～E 等第",
-                ].map(
-                  (x) => (
-                    <li key={x}>
-                      <Icon name="check" size={16} />
-                      {x}
-                    </li>
-                  ),
-                )}
-              </ul>
-            </Card>
+
           </div>
         </section>
         <section className="cta">
           <span className="cta-glow" />
           <Badge tone="purple">準備好了嗎？</Badge>
           <h2>下一次面試，讓你更有把握</h2>
-          <p>從一場免費模擬開始，練出屬於你的回答方式。</p>
+          <p>上傳備審資料，練習與申請校系相關的問題。</p>
           <Button icon="arrow" onClick={() => go("register")}>
-            立即免費開始
+            建立帳號
           </Button>
         </section>
       </main>
@@ -917,7 +893,7 @@ function Dashboard({ go, schools, onResume }: { go: (p: Page) => void; schools: 
   return (
     <AppShell page="dashboard" go={go}>
       <PageTitle eyebrow={now.toLocaleDateString("zh-TW",{year:"numeric",month:"long",day:"numeric",weekday:"long"})} title={profile.name?greeting+"，"+profile.name:greeting+"，歡迎使用 MAINSU"} desc="選擇你的申請校系，開始面試準備。" action={<Button icon="plus" onClick={()=>go("prepare")}>開始新的模擬面試</Button>}/>
-      <ResumeInterviews accountId={profile.id} onResume={onResume} onFree={()=>go("freeInterview")}/>
+      <ResumeInterviews onResume={onResume}/>
       <Card className="dashboard-overview">
         <div className="dashboard-overview-header">
           <div className="dashboard-target">
@@ -967,15 +943,14 @@ function Dashboard({ go, schools, onResume }: { go: (p: Page) => void; schools: 
             <dt>全部練習紀錄</dt>
             <dd>
               {reports.length} 場
-              <small>個人化面試 {reports.length - freePracticeCount} 場 · 免費練習 {freePracticeCount} 場</small>
+              <small>個人化面試 {reports.length - freePracticeCount} 場</small>
             </dd>
           </div>
         </dl>
       </Card>
       <div className="section-row"><h2>快速開始</h2><span>選擇適合今天的練習方式</span></div>
       <div className="quick-grid">
-        <button className="quick-card premium" onClick={()=>go("prepare")}><span className="feature-icon purple"><Icon name="spark"/></span><Badge tone="purple">個人化</Badge><h3>完整 AI 模擬面試</h3><p>依備審資料產生個人化問題，包含動態追問與分析報告。</p><span className="quick-meta"><i><Icon name="clock" size={15}/>10～20 分鐘</i><strong>開始準備 <Icon name="arrow" size={16}/></strong></span></button>
-        <button className="quick-card" onClick={()=>go("freeInterview")}><span className="feature-icon blue"><Icon name="mic"/></span><Badge tone="gray">免費版</Badge><h3>快速基礎練習</h3><p>使用內建練習題熟悉語音作答。</p><span className="quick-meta"><i><Icon name="clock" size={15}/>基礎練習</i><strong>開始練習 <Icon name="arrow" size={16}/></strong></span></button>
+        <button className="quick-card premium" onClick={()=>go("prepare")}><span className="feature-icon purple"><Icon name="spark"/></span><Badge tone="purple">個人化</Badge><h3>完整 AI 模擬面試</h3><p>依備審資料產生個人化問題，包含動態追問與分析報告。</p><span className="quick-meta"><i><Icon name="clock" size={15}/>20 分鐘基準</i><strong>開始準備 <Icon name="arrow" size={16}/></strong></span></button>
       </div>
       <div className="dashboard-bottom">
   <Card className="recent-interview-card"><div className="card-title"><div><h2>最近一次面試</h2><p>{recent?.completedAt?new Date(recent.completedAt).toLocaleDateString("zh-TW"):"尚無完成日期"}</p></div>{recent&&<button className="recent-link" onClick={()=>go("history")}>查看面試紀錄 <Icon name="chevron" size={15}/></button>}</div>{recent?(()=>{const marks=scores(recent as Session);const duration=recent.answers.reduce((n,a)=>n+a.duration,0);return <><div className="recent-interview-main">{!recent.id.startsWith("free-")&&<div className="recent-interview-score"><strong>{marks.total===null?"—":Math.round(marks.total)}</strong><small>總分 / 100</small></div>}<div className="recent-interview-info"><h3>{recent.target?`${recent.target.school} · ${recent.target.department}`:"免費基礎練習"}</h3><p>{recent.answers.length} 題 · {Math.floor(duration/60)} 分 {Math.round(duration%60)} 秒</p><Badge tone={marks.total===null?"gray":"purple"}>{isTextSession(recent as Session)?"文字面試":marks.total===null?"評分尚未完成":`${grade(marks.total)} 等第`}</Badge></div></div><div className="recent-interview-metrics">{[{name:"完整度",value:marks.completeness},{name:"相關度",value:marks.relevance},{name:"一致性",value:marks.consistency},{name:"口語",value:marks.oral}].filter(m=>!isTextSession(recent as Session)||m.name!=="口語").map(m=><div key={m.name}><small>{m.name}</small><strong>{m.value===null?"—":Math.round(m.value)}</strong></div>)}</div></>})():<p>完成第一場模擬面試後，報告將顯示在這裡。</p>}</Card>
@@ -1247,7 +1222,7 @@ function Prepare({
 }: {
   go: (p: Page) => void;
   schools: ApplicationTarget[];
-  onStart: (target: ApplicationTarget, mode: "voice" | "text", noPortfolio?:boolean) => void;
+  onStart: (target: ApplicationTarget, mode: "voice" | "text", cameraPreview: boolean) => void;
 }) {
   const [selection, setSelection] = useState("");
   const [mic, setMic] = useState<"idle" | "testing" | "passed">("idle");
@@ -1259,10 +1234,11 @@ function Prepare({
   const target = selection === "" ? undefined : schools[Number(selection)];
   const {portfolios,status}=usePortfolioData();
   const portfolio=target?portfolios?.find(p=>targetMatches(p,target)):undefined;
-  const [missingPrompt,setMissingPrompt]=useState(false);
+  const [cameraPreview, setCameraPreview] = useState(false);
+  const [cameraConsent, setCameraConsent] = useState(false);
   const [retryState,setRetryState]=useState("");
   const [retryStarted,setRetryStarted]=useState(false);
-  useEffect(()=>{setMissingPrompt(false);setRetryState("");setRetryStarted(false);},[selection]);
+  useEffect(()=>{setRetryState("");setRetryStarted(false);},[selection]);
   // Each new interview costs 1 point; resuming an unfinished one for the same school and mode is free.
   const account = useContext(AccountContext);
   const [points, setPoints] = useState<number | null>(null);
@@ -1359,10 +1335,10 @@ function Prepare({
             {target&&status==="ready"&&!portfolio&&<div className="rules-note">此校系尚未上傳備審資料。<Button variant="secondary" onClick={()=>go("upload")}>前往上傳</Button></div>}
             <div className="rule-grid">
               {[
-                ["clock", "預估時間", "約 10～20 分鐘"],
-                ["list", "面試主題", "2～3 個主要主題"],
-                ["mic", "題目規則", "每個主題 1 題主問題，最多追問 2 次"],
-                ["shield", "全場上限", "最多 15 題，含主問題與追問"],
+                ["clock", "面試時間", "全場以 20 分鐘為基準"],
+                ["list", "面試主題", "自我介紹＋1～2 個學習歷程主題"],
+                ["mic", "追問上限", "自介 1 次，學習歷程每單元 2 次"],
+                ["shield", "全場題數上限", "主問題與追問合計最多 15 題"],
               ].map((r) => (
                 <div key={r[1]}>
                   <span>
@@ -1377,12 +1353,13 @@ function Prepare({
               <h3>作答時間提醒</h3>
               <ul>
                 <li>
-                  自我介紹提供 <strong>90 秒</strong>作答時間
+                  自我介紹及其追問，每題可作答 <strong>90 秒</strong>。
                 </li>
                 <li>
-                  其他單題回答最多 <strong>2 分鐘</strong>
+                  學習歷程題每題可作答 <strong>120 秒</strong>。
                 </li>
-                <li>系統會依回答完整度、相關度、一致性及時間限制決定後續流程</li>
+                <li>全場共用 1 次重述機會，重述不另計題數。</li>
+                <li>全場基準時間剩餘不足 60 秒時停止出題。已提出的最後一題可用足單題作答時間。</li>
               </ul>
             </div>
           </Card>
@@ -1395,14 +1372,16 @@ function Prepare({
             </div>
             <div className="answer-mode-options" role="group" aria-label="作答方式">
               <button type="button" aria-pressed={answerMode==="voice"} onClick={()=>setAnswerMode("voice")}><Icon name="mic"/><strong>語音面試</strong><small>語音作答，提供整體評估與口語分析。</small></button>
-              <button type="button" aria-pressed={answerMode==="text"} onClick={()=>{test.current?.cancel();meter.current?.stop();meter.current=null;test.current=null;setMic("idle");setMicMessage("");setAnswerMode("text");}}><Icon name="file"/><strong>文字面試</strong><small>文字作答，提供內容分析與改善建議。</small></button>
+              <button type="button" aria-pressed={answerMode==="text"} onClick={()=>{test.current?.cancel();meter.current?.stop();meter.current=null;test.current=null;setMic("idle");setMicMessage("");setCameraPreview(false);setCameraConsent(false);setAnswerMode("text");}}><Icon name="file"/><strong>文字面試</strong><small>文字作答，提供內容分析與改善建議。</small></button>
             </div>
-            {answerMode==="text"&&<div className="rules-note" role="alert"><strong>文字面試評分說明</strong><p>本場面試不提供總分、等第、口語評分及面部行為分析；仍提供完整度、相關度、一致性（有適用備審證據時）與改善建議。</p></div>}
+            {answerMode==="text"&&<div className="rules-note" role="alert"><strong>文字面試評分說明</strong><p>依回答完整度、相關度與有適用證據的備審一致性計算總分及 A～E 等第，並提供逐題改善建議。文字面試不計口語表達，也不使用攝影機。</p></div>}
             {answerMode==="voice"&&<div className="device-row">
               <span className={`device-icon ${mic==="passed"?"success":""}`}><Icon name="mic"/></span>
               <div><strong>麥克風測試</strong><p role="status">{micMessage||"尚未進行測試"}</p><meter min={0} max={100} value={micLevel}/></div>
               <Button variant={mic==="passed"?"secondary":"primary"} onClick={testMicrophone} disabled={mic==="testing"}>{mic==="testing"?"測試中":mic==="passed"?"重新測試":"測試麥克風"}</Button>
             </div>}
+            {answerMode==="voice"&&<FaceAnalysisSetup selected={cameraPreview} onSelect={setCameraPreview}
+              consent={cameraConsent} onConsent={setCameraConsent} cameraIcon={<Icon name="camera"/>}/>}
           </Card>
         </div>
         <Card className="ready-card">
@@ -1431,12 +1410,11 @@ function Prepare({
               : <span>本場面試將使用 <b>1 點</b>　剩餘 <b>{points ?? "—"}</b> 點</span>}
             {noPoints && <button type="button" onClick={() => go("plans")}>點數不足，查看購買方案 ›</button>}
           </div>
-          <Button className="full" disabled={noPoints || !target || !ready || status!=="ready" || (!!portfolio&&portfolio.status!=="ready")} onClick={() => {
-            if (target && ready) {if(!portfolio)setMissingPrompt(true);else onStart(target, answerMode!);}
+          <Button className="full" disabled={noPoints || !target || !ready || status!=="ready" || portfolio?.status!=="ready"} onClick={() => {
+            if (target && ready && answerMode && portfolio?.status==="ready") onStart(target, answerMode, answerMode==="voice" && cameraPreview && cameraConsent);
           }} icon="play">
             開始模擬面試
           </Button>
-          {missingPrompt&&target&&!portfolio&&<div role="alert" className="rules-note"><p>此校系尚未上傳備審資料，若繼續面試，本次只會依自我介紹及校系常見題庫提問，不包含備審相關問題。</p><Button variant="secondary" onClick={()=>go("upload")}>前往上傳</Button><Button onClick={()=>onStart(target,answerMode!,true)}>繼續面試</Button><Button variant="secondary" onClick={()=>setMissingPrompt(false)}>取消</Button></div>}
           {status==="error"&&<p role="alert">無法確認備審狀態，請等待重新連線。</p>}
           {!target ? <small>請先選擇面試校系</small> : !ready && <small>請先選擇作答方式；語音面試須完成麥克風測試</small>}
           <p className="simulation-note">語音僅用於模擬及分析；原始音訊不永久保存。</p>
@@ -1671,7 +1649,7 @@ function Report({go,free=false,session:initial,adminView}:{go:(p:Page)=>void;fre
   const avg=(values:(number|null|undefined)[])=>{const v=values.filter((x):x is number=>typeof x==="number"&&Number.isFinite(x));return v.length?Math.round(v.reduce((a,b)=>a+b,0)/v.length):null;};
   const dimensions=[{key:"trait",label:"個人特質完整度"},{key:"depth",label:"深度邏輯完整度"},{key:"exp",label:"經驗內容完整度"}];
   const dimensionScores=dimensions.map(d=>({...d,score:avg(topics.map(t=>t.scores?.[d.key]))}));
-  const completeness=avg(dimensionScores.map(d=>d.score));
+  const completeness=marks.completeness;
   const relevance=avg(topics.map(t=>typeof t.relevance_score==="number"?t.relevance_score*100:null));
   const speeches=answers.filter(a=>a.metrics?.sufficient).map(a=>a.metrics!);
   const rates=avg(speeches.map(m=>m.rate));const pauses=speeches.reduce((n,m)=>n+m.pauses.length,0);
@@ -1683,13 +1661,26 @@ function Report({go,free=false,session:initial,adminView}:{go:(p:Page)=>void;fre
   const reportContext=session?.target?`${session.target.school} · ${session.target.department}`:free?"免費基礎練習":"面試紀錄";
   if(!session)return <AppShell page="history" go={go}><PageTitle eyebrow="面試分析報告" title="尚未選擇面試紀錄"/><Button onClick={()=>go("history")}>查看面試紀錄</Button></AppShell>;
   const reportBody=<>
-    <PageTitle eyebrow={adminView?"管理後台 · 面試報告（唯讀）":"面試分析報告"} title={adminView?`${adminView.owner} 的面試報告`:free?"基礎練習完成":"你的面試分析報告"} desc={reportContext+(session.completedAt?` · ${new Date(session.completedAt).toLocaleDateString("zh-TW")}`:"")} action={adminView?<Button variant="secondary" onClick={adminView.onBack}>返回使用者</Button>:<div className="title-actions"><Button variant="secondary" onClick={()=>go("history")}>返回面試紀錄</Button><Button onClick={()=>go(free?"freeInterview":"prepare")} icon="plus">開始新面試</Button></div>}/>
+    <PageTitle eyebrow={adminView?"管理後台 · 面試報告（唯讀）":"面試分析報告"} title={adminView?`${adminView.owner} 的面試報告`:free?"基礎練習完成":"你的面試分析報告"} desc={reportContext+(session.completedAt?` · ${new Date(session.completedAt).toLocaleDateString("zh-TW")}`:"")} action={adminView?<Button variant="secondary" onClick={adminView.onBack}>返回使用者</Button>:<div className="title-actions"><Button variant="secondary" onClick={()=>go("history")}>返回面試紀錄</Button><Button onClick={()=>go("prepare")} icon="plus">開始新面試</Button></div>}/>
     <div className="report-summary"><Card className="score-card">{!free&&<div className="big-score" style={{background:`conic-gradient(#d85b92 ${marks.total??0}%, #f2e9f0 0)`}}><span><strong>{free?"—":marks.total===null?"—":Math.round(marks.total*10)/10}</strong>{!free&&<small>/ 100</small>}</span></div>}<div><Badge tone="green">{session.finished?"已完成":"未完成"}</Badge><h2>本次面試結果</h2><p>{session.summary?.termination_reason||"本次作答紀錄已保存。"} {!free&&"練習評分僅供參考。"}</p></div></Card><div className="stat-cards"><Card><Icon name="clock"/><span><small>作答時間</small><strong>{fmt(duration)}</strong></span></Card><Card><Icon name="mic"/><span><small>作答題數</small><strong>{answers.length} 題</strong></span></Card>{!free&&<Card><Icon name="chart"/><span><small>面試等第</small><strong>{free?"不適用":grade(marks.total)}</strong></span></Card>}</div></div>
     {!free&&<><Card className="metrics-card"><div className="card-title"><div><h2>{textMode?"回答內容分析":"四大評分指標"}</h2></div><Badge tone="gray">{marks.total===null?"等待評分":`加權總分 ${display(marks.total)}`}</Badge></div><div className="metric-detail">{[{label:"回答完整度",weight:weights.completeness,value:marks.completeness},{label:"回答相關度",weight:weights.relevance,value:marks.relevance},{label:"備審一致性",weight:weights.consistency,value:marks.consistency},{label:"口語表達",weight:weights.oral,value:marks.oral}].filter(m=>!textMode||m.label!=="口語表達").map(m=><div key={m.label}><div><span>{m.label} <small>權重 {Number((m.weight*100).toFixed(2))}%</small></span><strong>{m.value===null?(session.reportReview?.complete?"不適用／無有效資料":"等待評分"):display(m.value)}</strong></div>{m.value!==null&&<Progress value={m.value}/>}</div>)}</div><p className="privacy-note">{textMode?"文字面試以三項內容指標加權。缺少適用分數時，其餘權重按比例調整。":"不適用的指標不計入總分，其餘權重按比例調整。"}</p>{reviewState==="loading"&&<p role="status">正在產生逐題評分與改善建議…</p>}{reviewState==="failed"&&<p role="alert">{reviewError||"AI 評分暫時失敗，原始回答均已保存。"}<Button variant="secondary" onClick={()=>void review()}>重試評分</Button></p>}</Card>
     <FollowupAnalysis session={session}/>
-    <div className="report-grid"><Card><div className="card-title"><div><h2>回答完整度</h2><p>各主題最後一輪累積分析的平均</p></div><strong className="section-score">{completeness??"—"}</strong></div>{dimensionScores.map(d=><div className="submetric" key={d.key}><span>{d.label}<strong>{d.score??"未評估"}</strong></span>{d.score!==null&&<Progress value={d.score}/>}</div>)}</Card>{!textMode&&<Card><div className="card-title"><div><h2>口語表達</h2><p>根據語音辨識資料分析</p></div><strong className="section-score">{marks.oral===null?"—":Math.round(marks.oral)}</strong></div><div className="speech-grid"><span><small>平均語速</small><strong>{rates===null?"未評估":`每分鐘 ${rates} 字`}</strong></span><span><small>停頓次數</small><strong>{speeches.length?`${pauses} 次`:"未評估"}</strong></span><span><small>常見贅字</small><strong>{speeches.length?Object.entries(fillers).filter(([,n])=>n).map(([w,n])=>`${w} ${n} 次`).join("、")||"未辨識到":"未評估"}</strong></span><span><small>超時提醒</small><strong>{timeout} 題</strong></span></div></Card>}</div>
-    <div className="report-grid report-grid-single">{issues.length>0&&<Card><div className="card-title"><div><h2>備審一致性待核對</h2><p>{issues.length} 處待確認</p></div></div>{issues.map((item,i)=><p key={i} className="privacy-note">{reportText(item.note||item.issue_type||'請核對備審資料')} {item.portfolio_sources?.length?`（來源頁碼：${item.portfolio_sources.map(x=>x.page).filter(Boolean).join("、")}）`:""}</p>)}</Card>}{!textMode&&<Card><div className="card-title"><div><h2>面部行為分析</h2><p>獨立呈現，不計入總分</p></div></div><div className="face-grid">{["眼神方向","眨眼","嘴部微表情","頭部朝向","是否出現在畫面"].map(x=><span key={x}><small>{x}</small><strong>未評估</strong></span>)}</div></Card>}</div></>}
-    {(free||adminView)&&<Card className="topic-analysis report-answer-card"><div className="card-title"><div><h2>逐題作答紀錄</h2><p>完整保留每題題目、原始回答與作答時間</p></div><Badge tone="purple">{answers.length} 題</Badge></div>{answers.map((a,i)=>{const result=reviewRows.find(x=>x.number===i+1);const oral=oralParts(a);const advice=result?.advice||(a.gaps?.length?a.gaps.map(g=>gapSuggestions[g]||"補充具體內容。").join(" "):a.timedOut?"先回答核心問題，再簡短補充例子，避免超時。":"建議先說明核心結論，再補充具體作法與結果。");const body=<><h3>{a.question}</h3><h4>學生回答</h4><p className="report-answer-text">{a.text||"未作答"}</p><div className="report-answer-scores">{!free&&<><span>相關度：{result?.relevance==null?"未評估":`${result.relevance} 分`}</span><span>一致性：{result?.consistency==null?(!result?"等待評分":result.consistencyStatus==="pending"?"待核對":result.consistencyStatus==="not_applicable"?"不適用":"未評估"):`${result.consistency} 分`}</span></>}{oral&&<span>口語：{display(oral.total)} 分</span>}</div>{a.metrics&&<p className="privacy-note">語音資料：{a.metrics.sufficient?`語速 ${a.metrics.rate??"未評估"} 字/分鐘 · 停頓 ${a.metrics.pauses.length} 次`:"資料不足，未評估"}</p>}<div className="report-question-advice"><h4>改善建議{!result?"（初步）":""}</h4><p>{advice}</p></div></>;return <section key={i} className="report-answer-item">{a.kind==="followup"?<details><summary className="followup-summary"><div className="followup-index">第 {i+1} 題 <span>追問</span></div><div className="followup-title">{a.question}</div><span className="followup-chevron" aria-hidden="true"><Icon name="chevron" size={18}/></span></summary>{body}</details>:<><div className="report-answer-heading"><Badge tone="purple">第 {i+1} 題{a.kind==="restate"?" · 重述":" · 主問題"}</Badge><span>{fmt(a.duration)} · {a.mode==="voice"?"語音作答":"文字作答"}{a.timedOut?" · 超時":""}</span></div>{body}</>}</section>;})}{!answers.length&&<p>尚無作答紀錄。</p>}</Card>}
+    <div className={`report-grid report-score-cards${textMode?" text-mode":""}`}><Card><div className="card-title"><div><h2>回答完整度</h2><p>各主題最後一輪累積分析的平均</p></div><strong className="section-score">{completeness===null?"—":display(completeness)}</strong></div>{dimensionScores.map(d=><div className="submetric" key={d.key}><span>{d.label}<strong>{d.score??"未評估"}</strong></span>{d.score!==null&&<Progress value={d.score}/>}</div>)}</Card>
+      <Card>
+        <div className="card-title"><div><h2>整場備審一致性</h2><p>以 100 分起算，依已確認差異扣分。</p></div>
+          <strong className="section-score">{marks.consistency===null?(session.reportReview?.complete?"不適用":"等待評分"):display(marks.consistency)}</strong>
+        </div>
+        {!!session.reportReview?.consistencySummary?.findings.length && <ul>{session.reportReview.consistencySummary.findings.map(finding => <li key={finding.fact}>
+          <strong>第 {finding.number} 題 · 扣 {finding.deduction} 分</strong>
+          <p>{reportText(finding.fact)}</p>
+          <p>備審原文：{finding.portfolio_quote}</p>
+          <p>學生原答：{finding.answer_quote}</p>
+        </li>)}</ul>}
+        {issues.length>0 && <div><h3>待核對</h3>{issues.map((item,i)=><p key={i} className="privacy-note">{reportText(item.note||item.issue_type||'請核對備審資料')} {item.portfolio_sources?.length?`（來源頁碼：${item.portfolio_sources.map(x=>x.page).filter(Boolean).join("、")}）`:""}</p>)}</div>}
+      </Card>
+      {!textMode&&<Card><div className="card-title"><div><h2>口語表達</h2><p>根據語音辨識資料分析</p></div><strong className="section-score">{marks.oral===null?"—":Math.round(marks.oral)}</strong></div><div className="speech-grid"><span><small>平均語速</small><strong>{rates===null?"未評估":`每分鐘 ${rates} 字`}</strong></span><span><small>停頓次數</small><strong>{speeches.length?`${pauses} 次`:"未評估"}</strong></span><span><small>常見贅字</small><strong>{speeches.length?Object.entries(fillers).filter(([,n])=>n).map(([w,n])=>`${w} ${n} 次`).join("、")||"未辨識到":"未評估"}</strong></span><span><small>超時提醒</small><strong>{timeout} 題</strong></span></div></Card>}</div>
+    {!textMode&&<div className="report-grid report-grid-single"><Card><FaceAnalysisReportPreview/></Card></div>}</>}
+    {(free||adminView)&&<Card className="topic-analysis report-answer-card"><div className="card-title"><div><h2>逐題作答紀錄</h2><p>完整保留每題題目、原始回答與作答時間</p></div><Badge tone="purple">{answers.length} 題</Badge></div>{answers.map((a,i)=>{const result=reviewRows.find(x=>x.number===i+1);const oral=oralParts(a);const advice=result?.advice||(a.gaps?.length?a.gaps.map(g=>gapSuggestions[g]||"補充具體內容。").join(" "):a.timedOut?"先回答核心問題，再簡短補充例子，避免超時。":"建議先說明核心結論，再補充具體作法與結果。");const body=<><h3>{a.question}</h3><h4>學生回答</h4><p className="report-answer-text">{a.text||"未作答"}</p><div className="report-answer-scores">{!free&&<><span>相關度：{result?.relevance==null?"未評估":`${result.relevance} 分`}</span></>}{oral&&<span>口語：{display(oral.total)} 分</span>}</div>{a.metrics&&<p className="privacy-note">語音資料：{a.metrics.sufficient?`語速 ${a.metrics.rate??"未評估"} 字/分鐘 · 停頓 ${a.metrics.pauses.length} 次`:"資料不足，未評估"}</p>}<div className="report-question-advice"><h4>改善建議{!result?"（初步）":""}</h4><p>{advice}</p></div></>;return <section key={i} className="report-answer-item">{a.kind==="followup"?<details><summary className="followup-summary"><div className="followup-index">第 {i+1} 題 <span>追問</span></div><div className="followup-title">{a.question}</div><span className="followup-chevron" aria-hidden="true"><Icon name="chevron" size={18}/></span></summary>{body}</details>:<><div className="report-answer-heading"><Badge tone="purple">第 {i+1} 題{a.kind==="restate"?" · 重述":" · 主問題"}</Badge><span>{fmt(a.duration)} · {a.mode==="voice"?"語音作答":"文字作答"}{a.timedOut?" · 超時":""}</span></div>{body}</>}</section>;})}{!answers.length&&<p>尚無作答紀錄。</p>}</Card>}
   </>;
   return adminView?reportBody:<AppShell page="history" go={go}>{reportBody}</AppShell>;
 }
@@ -1722,8 +1713,8 @@ function History({go,onSelect}:{go:(p:Page)=>void;onSelect:(session:Session)=>vo
       <Card><span><Icon name="clock"/></span><div><small>累積作答</small><strong>{Math.floor(duration/60)} 分 {Math.round(duration%60)} 秒</strong></div></Card>
       <Card><span><Icon name="chart"/></span><div><small>語音／文字最佳成績</small><strong>{[false,true].map(textMode=>{const totals=records.filter(r=>isTextSession(r)===textMode).map(r=>scores(r).total).filter((x):x is number=>x!==null);return totals.length?Math.round(Math.max(...totals)):"—";}).join(" ／ ")}</strong></div></Card>
     </div>
-    <GrowthTrend records={records}/>
-    {records.length?<VoiceHistory records={records} onSelect={onSelect}/>:<Card className="history-empty"><span className="history-empty-icon"><Icon name="clock" size={28}/></span><h2>尚無面試紀錄</h2><p>完成第一場模擬面試後，這裡會列出每一場的逐題報告與評分。</p><Button icon="play" onClick={()=>go("prepare")}>開始第一場練習</Button></Card>}
+    {records.length>0&&<GrowthTrend records={records}/>}
+    {records.length?<VoiceHistory records={records} onSelect={onSelect}/>:<Card className="interview-history-card history-empty"><span className="history-empty-icon"><Icon name="clock" size={28}/></span><h2>尚無面試紀錄</h2><p>完成第一場模擬面試後，這裡會列出每一場的逐題報告與評分。</p><Button icon="play" onClick={()=>go("prepare")}>開始第一場模擬面試</Button></Card>}
   </AppShell>;
 }
 function Settings({ go, needsName, onSaved, onAccount }: {
@@ -1804,7 +1795,7 @@ export default function App() {
   const [resumeId,setResumeId] = useState<string>();
   const [selectedReport,setSelectedReport] = useState<Session>();
   const [interviewMode, setInterviewMode] = useState<"voice" | "text">("voice");
-  const [noPortfolio,setNoPortfolio]=useState(false);
+  const [interviewCameraPreview,setInterviewCameraPreview]=useState(false);
   useEffect(() => {
     let current = true;
     void workspaceRequest<Account>("/api/account/me").then(profile => {
@@ -1827,7 +1818,7 @@ export default function App() {
       return;
     }
     if (!account && next !== "landing" && next !== "login" && next !== "register") next = "login";
-    if((next==="prepare"||next==="interview"||next==="freeInterview")&&!account?.name.trim()){
+    if((next==="prepare"||next==="interview")&&!account?.name.trim()){
       setPendingInterview(next);setPage("settings");window.scrollTo({top:0});return;
     }
     setPendingInterview(undefined);
@@ -1846,7 +1837,7 @@ export default function App() {
       case "register":
         return <Auth key="register" mode="register" go={go} onAuthenticated={onAuthenticated} />;
       case "dashboard":
-        return <Dashboard go={go} schools={schools} onResume={(target,id)=>{setInterviewMode("voice");setInterviewTarget(target);setResumeId(id);go("interview");}} />;
+        return <Dashboard go={go} schools={schools} onResume={(target,id)=>{setInterviewMode("voice");setInterviewCameraPreview(false);setInterviewTarget(target);setResumeId(id);go("interview");}} />;
       case "plans":
         return <PurchasePlans go={go} />;
       case "profile":
@@ -1856,17 +1847,15 @@ export default function App() {
       case "analysis":
         return <Analysis go={go} />;
       case "prepare":
-        return <Prepare go={go} schools={schools} onStart={(target, mode, withoutPortfolio) => {
+        return <Prepare go={go} schools={schools} onStart={(target, mode, cameraPreview) => {
           setInterviewMode(mode);
-          setNoPortfolio(!!withoutPortfolio);
+          setInterviewCameraPreview(cameraPreview);
           setResumeId(undefined);
           setInterviewTarget(target);
           go("interview");
         }} />;
       case "interview":
-        return <VoiceInterview accountId={account!.id} target={interviewTarget} mode={interviewMode} noPortfolio={noPortfolio} resumeId={resumeId} onExit={() => go("dashboard")} renderReport={session=><Report go={go} session={session} free={session.id.startsWith("free-")}/>} />;
-      case "freeInterview":
-        return <VoiceInterview accountId={account!.id} free mode="voice" onExit={() => go("dashboard")} renderReport={session=><Report go={go} session={session} free={session.id.startsWith("free-")}/>} />;
+        return <VoiceInterview accountId={account!.id} target={interviewTarget} mode={interviewMode} cameraPreview={interviewCameraPreview} resumeId={resumeId} onExit={() => go("dashboard")} renderReport={session=><Report go={go} session={session} free={session.id.startsWith("free-")}/>} />;
       case "report":
         return <Report go={go} session={selectedReport} free={selectedReport?.id.startsWith("free-")} />;
       case "freeReport":
@@ -1876,7 +1865,7 @@ export default function App() {
       case "guide":
         return <AppShell page="guide" go={go}><PageTitle eyebrow="使用說明" title="MAINSU 使用說明書" desc="從上傳備審到完成模擬面試，所有功能的操作方式與常見問題。" /><UserGuide isAdmin={!!account?.isAdmin} onNavigate={go} /></AppShell>;
       case "admin":
-        if (!account?.isAdmin) return <Dashboard go={go} schools={schools} onResume={(target,id)=>{setInterviewMode("voice");setInterviewTarget(target);setResumeId(id);go("interview");}} />;
+        if (!account?.isAdmin) return <Dashboard go={go} schools={schools} onResume={(target,id)=>{setInterviewMode("voice");setInterviewCameraPreview(false);setInterviewTarget(target);setResumeId(id);go("interview");}} />;
         return <AppShell page="admin" go={go}><PageTitle eyebrow="管理後台" title="使用者與備審管理" desc="查看使用者與面試紀錄、調整點數、審核備審刪除申請。" /><AdminPanel accountId={account.id} renderReport={(session,owner,onBack)=><Report go={go} session={session} free={session.id.startsWith("free-")} adminView={{owner,onBack}}/>} /></AppShell>;
       case "settings":
         return <Settings go={go} onAccount={setAccount} needsName={!!pendingInterview} onSaved={()=>{if(pendingInterview)go(pendingInterview);}} />;

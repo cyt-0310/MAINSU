@@ -1,9 +1,20 @@
 import unittest
 from unittest.mock import patch
-from report_review import evaluate, QuestionReview, ReviewBatch, question_details
+from report_review import consistency_summary, evaluate, QuestionReview, ReviewBatch, question_details
 
 
 class ReportReviewTests(unittest.TestCase):
+    def test_consistency_deducts_distinct_confirmed_facts_at_session_level(self):
+        def row(num, fact, deduction):
+            return {'number': num, 'consistencyStatus': 'confirmed',
+                    'differences': [{'fact': fact, 'portfolio_quote': 'source', 'deduction': deduction}]}
+        rows = [row(1, 'role', 20), row(2, ' role ', 20), row(3, 'result', 10), row(4, 'detail', 5),
+                {'number': 5, 'consistencyStatus': 'pending'}]
+        self.assertEqual(consistency_summary(rows)['score'], 65)
+        self.assertEqual(len(consistency_summary(rows)['findings']), 3)
+        self.assertIsNone(consistency_summary(rows[-1:])['score'])
+        self.assertEqual(consistency_summary([row(i, f'fact{i}', 20) for i in range(8)])['score'], 0)
+
     def test_followup_history_preserves_real_scores_and_reason(self):
         record = {'snapshot': {'log': [
             {'kind':'question','question_kind':'main','topic_index':0},

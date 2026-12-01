@@ -1,5 +1,6 @@
 """Display existing analysis; no extra model calls or invented overall grade."""
 from interview_gap_detection.config import PASS_THRESHOLD
+from statistics import mean
 
 NAMES = {'trait': '個人特質', 'depth': '深度邏輯', 'exp': '經驗內容'}
 
@@ -18,6 +19,9 @@ def build_summary(snapshot):
         scores = gap.get('scores')
         assessment = last.get('assessment', {})
         issues = assessment.get('consistency_issues', [])
+        relevance = [event.get('relevance', {}).get('relevance_score') if event['kind'] == 'analysis'
+                     else event.get('live_relevance') for event in events]
+        relevance = [score for score in relevance if score is not None]
         end = next((e for e in reversed(events) if e.get('kind') == 'topic_end'), {})
         reason = end.get('reason')
         if not reason and questions and snapshot.get('finished'):
@@ -27,9 +31,10 @@ def build_summary(snapshot):
             'title': topic.get('event', topic.get('type', str(index + 1))),
             'status': 'assessed' if analyses else ('not_assessed' if questions else 'not_started'),
             'scores': scores,
-            'is_all_passed': all(scores.get(k, -1) >= PASS_THRESHOLD for k in NAMES) if scores else None,
+            'is_all_passed': all(v >= PASS_THRESHOLD for v in scores.values() if v is not None) if scores else None,
             'details': gap.get('details'), 'reasoning': assessment.get('reasoning'),
             'relevance_score': last.get('relevance', {}).get('relevance_score'),
+            'average_live_relevance': mean(relevance) if relevance else None,
             'relevance_status': last.get('relevance_status'),
             'gaps': gap.get('gaps', []),
             'followup_count': sum(q.get('question_kind') == 'followup' for q in questions),
@@ -56,7 +61,8 @@ def render_summary(snapshot):
         title = str(row['title']).replace('\n', ' ')
         lines.append(f"\n主題 {row['topic_index'] + 1}：{title}")
         if row['scores']:
-            lines.append('；'.join(f"{label} {row['scores'][key]:g}%" for key, label in NAMES.items()))
+            lines.append('；'.join(f"{label} {row['scores'][key]:g}%" if row['scores'].get(key) is not None
+                                  else f"{label} 不適用" for key, label in NAMES.items()))
             lines.append('完整度：' + ('三項皆達標' if row['is_all_passed'] else '尚未全部達標'))
             lines.append('優先缺口：' + (' → '.join(NAMES[k] for k in row['gaps'] if k in NAMES) or '無'))
         else:

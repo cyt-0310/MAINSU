@@ -9,8 +9,12 @@ class VoiceWebTests(unittest.TestCase):
     def test_silence_timeout_and_saved_retry_do_not_load_analysis_services(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            with patch.object(web, 'session_root', return_value=root / 'sessions'), patch.object(web, 'path_for', return_value=root):
-                first = web.start({'school':'Test','department':'Test','noPortfolio':True})
+            folder = root / 'prepared'
+            folder.mkdir()
+            web.write_json(folder / 'topics.json', topics())
+            web.write_json(root / 'submission.json', {})
+            with patch.object(web, 'session_root', return_value=root / 'sessions'), patch.object(web, 'path_for', return_value=root), patch.object(web, 'portfolio_record', return_value={'status':'ready'}):
+                first = web.start({'school':'Test','department':'Test'})
                 blank = {'requestId':'silence-1','text':'','duration':90,'mode':'voice','timedOut':True}
                 with patch.object(web, 'services') as analysis:
                     response = web.turn(first['id'], blank)
@@ -57,22 +61,16 @@ class VoiceWebTests(unittest.TestCase):
                 self.assertEqual(stale_retry['pending'], result['pending'])
                 self.assertAlmostEqual(duplicate['summary']['elapsed_seconds'], 10, delta=.1)
 
-    def test_no_portfolio_requires_confirmation_and_uses_common_questions(self):
+    def test_no_portfolio_cannot_start_even_with_legacy_override(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             with patch.object(web, 'session_root', return_value=root / 'sessions'), patch.object(web, 'path_for', return_value=root):
                 payload = {'school':'Test','department':'資訊管理','mode':'text'}
                 with self.assertRaises(ValueError):
                     web.start(payload)
-                result = web.start({**payload, 'noPortfolio':True})
-                self.assertTrue(result['noPortfolio'])
-                self.assertEqual(result['mode'], 'text')
-                self.assertIsNone(result["completedAt"])
                 with self.assertRaises(ValueError):
-                    web.turn(result["id"], {"text":"wrong mode","duration":1,"mode":"voice"})
-                record = web.read_json(web.file_for(result['id']))
-                self.assertEqual([t['type'] for t in record['snapshot']['topics']], ['自我介紹','常見問題','常見問題'])
-                self.assertEqual(web.services(None).index.search('test'), [])
+                    web.start({**payload, 'noPortfolio':True})
+                self.assertFalse((root / 'sessions').exists())
                 web.write_json(root / 'submission.json', {})
                 with patch.object(web, 'portfolio_record', return_value={'status':'parsing'}):
                     with self.assertRaises(ValueError):

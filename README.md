@@ -53,8 +53,8 @@ powershell -ExecutionPolicy Bypass -File .\start-all.ps1
 | 備審資料 | 上傳 PDF（學習歷程自述必傳 1 份、多元表現最多 10 份、課程學習成果最多 3 份，每份 ≤ 5 MB），背景解析並產生題庫 |
 | 模擬面試 | 語音或文字作答，依回答完整度動態追問，最多 15 題、20 分鐘 |
 | 面試報告 | 完整度、相關度、一致性、口語表達（語音）加權總分與等第，逐題建議 |
-| 點數 | **每開始一場新的模擬面試扣 1 點**；接續未完成的面試不扣；快速基礎練習免費。點數不足無法開始 |
-| 備審刪除申請 | 使用者填寫原因申請刪除，管理者審核；**每個帳號最多刪除 3 次**（以核准次數計算） |
+| 點數 | **每開始一場新的個人化面試扣 1 點**。接續未完成的面試不扣點。開始前須完成備審分析 |
+| 備審刪除 | 每個帳號共用 **3 次自助刪除**，成功才扣除次數。額度用完後可填寫原因向管理員申請 |
 | 通知鈴鐺 | 點數調整、刪除申請、審核結果都會通知；點選通知會跳到相關頁面 |
 | 使用說明 | 左側欄「使用說明」，給一般使用者看的操作說明與常見問題 |
 | 管理後台 | 只有管理者看得到，見下方 |
@@ -65,7 +65,7 @@ powershell -ExecutionPolicy Bypass -File .\start-all.ps1
 
 - **使用者**：查看所有使用者、每場面試的逐題回答與完整報告（唯讀）。
 - **點數**：為使用者加點或扣點（需填原因），對方會收到通知；所有異動記錄在 `point_transactions`。
-- **備審刪除申請**：同意或不同意（不同意必須填寫說明）。同意後會刪除該校系的備審原檔、解析結果與題庫；與其他校系共用的 PDF 會先移交給該校系；分析資料若已被面試紀錄使用則保留。
+- **備審刪除申請**：查看原因後執行刪除，或填寫說明退回。刪除成功後會彈出通知，該校系可重新上傳。刪除範圍包含 PDF、解析結果、結構化事件、候選技能及 RAG 檢索資料。其他校系共用的內容會保留供該校系使用。
 - **設定管理者**：在使用者頁面設定或移除他人的管理者身分（不能移除自己的）。
 
 新增第一位管理者請直接在 Neon 執行：
@@ -87,7 +87,7 @@ UPDATE public.users SET is_admin = true WHERE email = '<電子郵件>';
 | 面試過程與報告 | `interview_sessions`、`interview_questions`、`answers`、`reports` 等 |
 | 點數異動（管理者調整、面試扣點） | `point_transactions` |
 | 通知鈴鐺 | `user_notifications` |
-| 備審刪除申請 | `web_portfolio_deletion_requests`（同步寫入 `portfolio_deletion_requests`，審核結果同步寫入 `notifications`，兩邊 id 相同） |
+| 備審刪除 | 自助刪除及管理員申請都記錄在 `web_portfolio_deletion_requests`。管理員申請與結果另外同步到 `portfolio_deletion_requests` 和 `notifications` |
 
 - 新增的資料表與欄位定義在 `github-share/integration_review/integrated/postgres_schema.sql`。使用同一個 Neon 時不需要另外執行；後端第一次用到時也會自動建立通知與刪除申請的資料表。
 - `MAINSU-upload/github-share/web_data/` 只是本機快取，可以整個刪掉，需要時會自動從資料庫取回。

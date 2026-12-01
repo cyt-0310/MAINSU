@@ -38,7 +38,8 @@ def save_evaluation_items(conn, session_id, number, evaluation_id, event):
                 '(id,evaluation_id,dimension,item_name,current_score,best_score,applicability) '
                 'VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING',
                 (detail_id(session_id, 'completeness', f'{number}:{framework}:{name}'), evaluation_id,
-                 dimensions[framework], name, score, best.get(framework, {}).get(name, score), 'applicable'),
+                 dimensions[framework], name, score if score is not None else 0,
+                 best.get(framework, {}).get(name, score) or 0, 'not_applicable' if score is None else 'applicable'),
             )
     for index, issue in enumerate(assessment.get('consistency_issues', []), 1):
         conn.execute(
@@ -83,7 +84,9 @@ def save_report(conn, session_id, record, questions, analyses, jsonb):
     text_mode = record.get('mode') == 'text' or (
         bool(answers) and all(answer.get('mode') == 'text' for answer in answers)
     )
-    categories = {'completeness': .45, 'relevance': .25, 'consistency': .20, 'oral': .10}
+    categories = {'completeness': .45, 'relevance': .25, 'oral': .10}
+    consistency = ((review.get('consistencySummary') or {}).get('score') if review.get('version') == 3
+                   else 100 if any(row.get('consistency') == 100 for row in rows.values()) else None)
     components, weights, total, grade = {}, [], None, None
     totals = []
     if not free:
@@ -94,7 +97,6 @@ def save_report(conn, session_id, record, questions, analyses, jsonb):
             group = {
                 'completeness': available_mean((topic.get('scores') or {}).values()),
                 'relevance': available_mean(rows.get(n, {}).get('relevance') for n, _ in examples),
-                'consistency': available_mean(rows.get(n, {}).get('consistency') for n, _ in examples),
                 'oral': None if text_mode else available_mean(oral_score(answer) for _, answer in examples),
             }
             groups.append(group)
@@ -104,8 +106,14 @@ def save_report(conn, session_id, record, questions, analyses, jsonb):
             totals.append(sum(group[key] * weight for key, weight in weights[-1].items())
                           if denominator else None)
         components = {key: available_mean(group[key] for group in groups) for key in categories}
+        components['consistency'] = consistency
         if review.get('complete') and components['relevance'] is not None:
             total = available_mean(totals)
+            if total is not None and consistency is not None:
+                weight = .20 / (.90 if text_mode else 1)
+                total = total * (1 - weight) + consistency * weight
+                weights = [{**{key: value * (1 - weight) for key, value in group.items()},
+                            'consistency': weight} if group else {} for group in weights]
         if total is not None:
             grade = next(label for minimum, label in [(90, 'A'), (80, 'B'), (70, 'C'), (60, 'D'), (0, 'E')]
                          if total >= minimum)
@@ -121,7 +129,8 @@ def save_report(conn, session_id, record, questions, analyses, jsonb):
         'decision_summary': jsonb([{'number': n, 'decision': e.get('gap', {}).get('decision'),
                                     'reason': e.get('gap', {}).get('reason')} for n, e in analyses.items()]),
         'improvement_suggestions': jsonb([row['advice'] for row in rows.values() if row.get('advice')]),
-        'consistency_summary': jsonb([issue for event in analyses.values()
+        'consistency_summary': jsonb(review.get('consistencySummary') or
+                                     [issue for event in analyses.values()
                                       for issue in event.get('assessment', {}).get('consistency_issues', [])])
         if not free else None,
         'component_scores': jsonb(components) if not free else None,

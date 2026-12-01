@@ -39,11 +39,33 @@ function kindIcon(n: Notice) {
   return "•";
 }
 
+function DeletionNotice({ notice, onDismiss, onView }: {
+  notice: Notice; onDismiss: () => void; onView: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (dialog.current && !dialog.current.open) dialog.current.showModal(); }, []);
+
+  return (
+    <dialog ref={dialog} className="portfolio-modal deletion-notification"
+      aria-labelledby="deletion-notification-title" aria-describedby="deletion-notification-body"
+      onCancel={event => { event.preventDefault(); onDismiss(); }}>
+      <h2 id="deletion-notification-title">{notice.title}</h2>
+      <p id="deletion-notification-body" className="portfolio-modal-hint">{notice.body}</p>
+      <div className="portfolio-modal-actions">
+        <button type="button" className="portfolio-secondary" onClick={onDismiss}>關閉</button>
+        <button type="button" className="portfolio-primary" onClick={onView}>查看備審資料</button>
+      </div>
+    </dialog>
+  );
+}
+
 export function NotificationBell({ accountId, onPointsChanged, onOpen }: { accountId: string; onPointsChanged?: () => void; onOpen?: (kind: string) => void }) {
   const [data, setData] = useState<Listing>({ unread: 0, items: [] });
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const lastUnread = useRef(0);
+  const dismissed = useRef(new Set<string>());
+  const deletionNotice = data.items.find(item => item.kind === "deletion_approved" && !item.read && !dismissed.current.has(item.id));
 
   async function load() {
     try {
@@ -86,8 +108,20 @@ export function NotificationBell({ accountId, onPointsChanged, onOpen }: { accou
     if (!next) setData(current => ({ ...current, items: current.items.map(n => ({ ...n, read: true })) }));
   }
 
+  function dismissDeletionNotice(notice: Notice) {
+    dismissed.current.add(notice.id);
+    setData(current => ({
+      unread: Math.max(0, current.unread - 1),
+      items: current.items.map(item => item.id === notice.id ? { ...item, read: true } : item),
+    }));
+    void workspaceRequest(`/api/notifications/${notice.id}/read`, "POST", {}, accountId).catch(() => {});
+  }
+
   return (
     <div className="notify" ref={box}>
+      {deletionNotice && <DeletionNotice key={deletionNotice.id} notice={deletionNotice}
+        onDismiss={() => dismissDeletionNotice(deletionNotice)}
+        onView={() => { dismissDeletionNotice(deletionNotice); onOpen?.(deletionNotice.kind); }} />}
       <button
         className="icon-button notify-button"
         onClick={toggle}

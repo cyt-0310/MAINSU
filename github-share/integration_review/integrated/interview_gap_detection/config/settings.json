@@ -35,8 +35,8 @@
 
   "gap_fields": [
     {"key": "trait", "name": "個人特質", "detail_key": "ask",   "framework": "ASK（能力 Skill／態度 Attitude／知識 Knowledge）"},
-    {"key": "depth", "name": "深度邏輯", "detail_key": "gibbs", "framework": "Gibbs 反思模型（感受、評估、分析、結論、行動計畫）"},
-    {"key": "exp",   "name": "經驗內容", "detail_key": "star",  "framework": "STAR（情境、任務、行動、結果）"}
+    {"key": "depth", "name": "深度邏輯", "detail_key": "gibbs", "framework": "反思參照 Gibbs 與 Kolb，追問從經驗得到的理解及下次如何調整；遇到矛盾或挑戰時釐清來由、判斷依據與處理方式。備審一致性的扣分另行評估。"},
+    {"key": "exp",   "name": "經驗內容", "detail_key": "star",  "framework": "動機、過程、成果參照黃金圈 Why／How／What，過程中的角色與行動參照 STAR 的 T／A，成果也參照 STAR 的 R。"}
   ],
 
   "llm": {

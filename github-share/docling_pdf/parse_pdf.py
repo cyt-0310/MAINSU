@@ -592,9 +592,38 @@ GENERIC_LABELS = {
     "未來學習計畫","生涯規劃","學習歷程反思","目錄","contents","tableofcontents"}
 
 
+MONTH_NUMBER = r"(?:1[012]|[1-9]|十二|十一|十|[一二三四五六七八九])"
+MONTH_CONTINUATION = re.compile(rf"^\s*{MONTH_NUMBER}\s*月")
+MONTH_FRAGMENT = re.compile(rf"(?<![\d一二三四五六七八九十]){MONTH_NUMBER}\s*[、，,至～—~-]\s*$")
+
+
+def join_split_months(units):
+    """Restore adjacent PDF text fragments such as 七、 + 八月 without losing their sources."""
+    joined = []
+    text_types = {"text", "list_item", "section_header", "title"}
+    for unit in units:
+        left = joined[-1] if joined else None
+        if (left and left["page"] == unit["page"] and left["type"] in text_types and unit["type"] in text_types
+                and not left.get("exclude_from_events") and not unit.get("exclude_from_events")
+                and left.get("bbox") and unit.get("bbox")
+                and MONTH_FRAGMENT.search(left["text"]) and MONTH_CONTINUATION.match(unit["text"])):
+            a, b = left["bbox"], unit["bbox"]
+            same_line = min(a[3], b[3]) > max(a[1], b[1]) and -4 <= b[0] - a[2] <= 18
+            wrapped = 0 <= b[1] - a[3] <= 20 and abs(a[0] - b[0]) <= 30
+            if same_line or wrapped:
+                joined[-1] = {**left, "text": left["text"].rstrip() + unit["text"].lstrip(),
+                              "bbox": union([a,b]), "locations": left.get("locations", []) + unit.get("locations", []),
+                              "block_ids": left["block_ids"] + unit["block_ids"],
+                              "review_required": bool(left.get("review_required") or unit.get("review_required"))}
+                continue
+        joined.append(unit)
+    return joined
+
+
 def title_key(text):
     text=unicodedata.normalize("NFKC",clean_text(text)).strip()
-    text=re.sub(r"^(?:\d{1,2}\s+|[壹貳參肆伍陸一二三四五六七八九十]+[、.．])","",text)
+    if not re.match(rf"^{MONTH_NUMBER}\s*[、，,至～—~-]\s*{MONTH_NUMBER}\s*月", text):
+        text=re.sub(r"^(?:\d{1,2}\s+|[壹貳參肆伍陸一二三四五六七八九十]+[、.．])","",text)
     return re.sub(r"[\s，,：:、.．？！?！·•\-—–()（）]","",text).lower()
 
 
@@ -705,7 +734,8 @@ def merge_resume_details(events, units, assignments):
 
 def segment_events(document):
     """Evidence-preserving event candidates, not factual inference or an LLM."""
-    units=document["reading_units"]
+    units=join_split_months(document["reading_units"])
+    document["reading_units"] = units
     blocks={b["id"]:b for b in document["blocks"]}
     sizes={p["page"]:p for p in document["pages"]}
     pages={p:[] for p in sizes}
@@ -856,7 +886,13 @@ def segment_events(document):
                     current=None
                 elif current is None and u["type"]=="text" and len(u["text"])>=30:
                     quoted=re.search(r"《([^》]{3,60})》",u["text"])
-                    excerpt=re.split(r"[，,。]",u["text"])[0]
+                    excerpt=u["text"]
+                    for delimiter in re.finditer(r"[，,。]", excerpt):
+                        if (MONTH_FRAGMENT.search(excerpt[:delimiter.end()])
+                                and MONTH_CONTINUATION.match(excerpt[delimiter.end():])):
+                            continue
+                        excerpt=excerpt[:delimiter.start()]
+                        break
                     title=quoted.group(1) if quoted and EVENT_WORDS.search(quoted.group(1)) else excerpt
                     if (EVENT_WORDS.search(title) and len(title)<=60 and
                             re.search(r"我|擔任|舉辦|參加|參與|製作|比賽|高[一二三]",u["text"])):

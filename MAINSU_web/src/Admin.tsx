@@ -106,7 +106,7 @@ type DeletionRequest = {
   school: string; department: string; reason: string; pdfs: number; deleteCount: number; deleteLimit: number;
   status: "pending" | "approved" | "rejected"; adminNote: string | null;
   requestedAt: string; handledAt: string | null; handledBy: string | null;
-  result: { filesDeleted?: number; movedTo?: string[]; analysis?: string } | null;
+  result: { filesDeleted?: number; movedTo?: string[]; analysis?: string; error?: string } | null;
 };
 
 const statusText = { pending: "待審核", approved: "已同意刪除", rejected: "未同意" } as const;
@@ -168,7 +168,7 @@ function DeletionItem({ item, accountId, onDone }: { item: DeletionRequest; acco
       await workspaceRequest(`/api/admin/deletions/${item.id}`, "POST", { approve, note: note.trim() }, accountId);
       await onDone();
     } catch (e) {
-      setMessage((e as Error).message);
+      setMessage(`${approve ? "刪除失敗" : "處理失敗"}：${(e as Error).message}`);
       setBusy(false);
     }
   }
@@ -181,18 +181,18 @@ function DeletionItem({ item, accountId, onDone }: { item: DeletionRequest; acco
           <strong>{item.userName}</strong>
           <small>{item.email ?? "（無電子郵件）"} · 申請於 {date(item.requestedAt)}</small>
         </div>
-        <span className={`badge badge-${statusTone[item.status]}`}>{statusText[item.status]}</span>
+        <span className={`badge badge-${statusTone[item.status]}`}>{item.status === "pending" && item.result?.error ? "刪除失敗，可重試" : statusText[item.status]}</span>
       </header>
-      <p className="admin-request-target">{item.school} · {item.department}{item.status === "pending" && <small>（{item.pdfs} 份原檔 · 此帳號已刪除 {item.deleteCount}/{item.deleteLimit} 次）</small>}</p>
+      <p className="admin-request-target">{item.school} · {item.department}{item.status === "pending" && <small>（{item.pdfs} 份原檔 · 已自助刪除 {item.deleteCount}/{item.deleteLimit} 次）</small>}</p>
       <p className="admin-request-reason"><span>申請原因</span>{item.reason}</p>
       {item.status === "pending" ? (
         <div className="admin-request-actions">
           <textarea rows={2} maxLength={500} placeholder="給使用者的說明（不同意時必填）" value={note} onChange={e => { setNote(e.target.value); setMessage(""); }} />
           <div>
-            <button className="btn btn-danger" disabled={busy} onClick={() => void decide(true)}>同意刪除</button>
+            <button className="btn btn-danger" disabled={busy} onClick={() => void decide(true)}>{busy ? "處理中…" : "執行刪除"}</button>
             <button className="btn btn-secondary" disabled={busy} onClick={() => void decide(false)}>不同意</button>
           </div>
-          {message && <p role="alert" className="admin-error">{message}</p>}
+          {(message || item.result?.error) && <p role="alert" className="admin-error">{message || item.result?.error}</p>}
         </div>
       ) : (
         <div className="admin-request-result">

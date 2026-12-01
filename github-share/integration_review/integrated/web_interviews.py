@@ -11,11 +11,10 @@ from starlette.routing import Route
 from starlette.concurrency import run_in_threadpool
 from web_accounts import workspace
 from web_portfolios import path_for, school_id, clean_target, read_json, write_json, response, portfolio_record
-from interview_gap_detection.config import QUESTION_BANK_CONFIG
 from interview_session import InterviewSession
 from evidence import EvidenceIndex, SentenceEmbedder
 from ai_services import LiveServices
-from report_review import question_details, evaluate
+from report_review import REVIEW_VERSION, question_details, evaluate
 from question_rotation import portfolio_identity, recent_sessions, rotate_questions
 
 LOCK = Lock()
@@ -93,13 +92,19 @@ def services(folder):
 def view(record):
     runtime = record['snapshot']['runtime']
     pending = runtime['pending']
-    remaining = 0 if not pending else max(0, min((90 if runtime['index'] == 0 else 120) - pending.get('elapsed', 0),
-        240 - runtime['active']['elapsed'], 1200 - runtime['elapsed']))
+    remaining = 0
+    if pending:
+        elapsed = pending.get('elapsed', 0)
+        if 'answer_limit' in pending:
+            remaining = max(0, pending['answer_limit'] - elapsed)
+        else:
+            remaining = max(0, min((90 if runtime['index'] == 0 else 120) - elapsed,
+                                   240 - runtime['active']['elapsed'], 1200 - runtime['elapsed']))
     topics = record['snapshot']['topics']
     index = runtime['index']
     topic = topics[index] if 0 <= index < len(topics) else {}
     rows = question_details(record)
-    answers = [{**answer, **{k: rows[i][k] for k in ('topicIndex','kind','gaps','analysisScores','targetGap','followupReason') if k in rows[i]}} if i < len(rows) else answer for i, answer in enumerate(record['answers'])]
+    answers = [{**answer, **{k: rows[i][k] for k in ('topicIndex','kind','gaps','analysisScores','analysisDetails','gapItems','liveRelevance','targetGap','followupReason') if k in rows[i]}} if i < len(rows) else answer for i, answer in enumerate(record['answers'])]
     completed_at = record.get('completedAt')
     estimated = bool(record.get('estimatedCompletedAt'))
     completed_at = completed_at or record.get('estimatedCompletedAt')
@@ -131,7 +136,7 @@ def resume_or_start(payload):
     target = {'school': clean_target(payload.get('school')), 'department': clean_target(payload.get('department'))}
     with LOCK:
         for info in saved_sessions(False):
-            if info['target'] == target and info.get('mode') in (None, payload.get('mode', 'voice')) and info.get('noPortfolio') == bool(payload.get('noPortfolio')):
+            if info['target'] == target and info.get('mode') in (None, payload.get('mode', 'voice')) and not info.get('noPortfolio'):
                 return info
         return start(payload)
 
@@ -144,47 +149,13 @@ def start(payload):
     if mode not in ('voice', 'text'):
         raise ValueError('面試模式不正確。')
     if no_portfolio:
-        if not payload.get('noPortfolio'):
-            raise ValueError('此校系尚未上傳備審資料，請先確認是否繼續。')
-        department = target['department']
-        intro = dict(QUESTION_BANK_CONFIG['intro'])
-        intro.update(question=intro['question'].format(department=department), answer_limit=90, max_followups=1, event_id=None)
-        topics = [intro] + [
-            {'type': '常見問題', 'event': title, 'event_id': None, 'source': '校系常見題庫',
-             'portfolio_role': '未提及', 'question': question, 'check_aspects': ['具體說明', '理由', '反思'],
-             'max_followups': 2, 'answer_limit': 120}
-            for item in QUESTION_BANK_CONFIG['common_questions']
-            for title, question in [(item['title'], item['question'].format(department=department))]
-        ]
-        user_id = pg.owner.get()
-        if user_id is not None:
-            with pg.connect() as conn:
-                bank = conn.execute(
-                    'SELECT q.id,q.question_text,q.question_type,q.evaluation_focus '
-                    'FROM public.question_bank q LEFT JOIN public.departments d ON d.id=q.department_id '
-                    'WHERE (d.school_name=%s AND d.department_name=%s) OR '
-                    '(q.department_id IS NULL AND q.discipline_group IS NULL) '
-                    'ORDER BY (q.department_id IS NULL),q.id LIMIT 2',
-                    (target['school'], department),
-                ).fetchall()
-            if bank:
-                topics = [intro] + [
-                    {'type': '常見問題', 'event': row['question_type'], 'event_id': None,
-                     'question_bank_id': str(row['id']), 'source': '校系常見題庫',
-                     'portfolio_role': '未提及', 'question': row['question_text'],
-                     'check_aspects': row['evaluation_focus'] or ['具體說明', '理由', '反思'],
-                     'max_followups': 2, 'answer_limit': 120}
-                    for row in bank
-                ]
-    else:
-        if portfolio_record(directory)['status'] != 'ready' or not (folder / 'topics.json').is_file():
-            raise ValueError('此校系尚未完成備審分析，請先完成備審分析。')
-        topics = read_json(folder / 'topics.json')
-    identity = None
-    if not no_portfolio:
-        identity = portfolio_identity(directory)
-        recent = recent_sessions(session_records(), target, identity, lambda t: path_for(school_id(**t)))
-        topics = rotate_questions(topics, recent, target['department'])
+        raise ValueError('此校系尚未上傳備審資料。請先上傳並完成分析，再開始模擬面試。')
+    if portfolio_record(directory)['status'] != 'ready' or not (folder / 'topics.json').is_file():
+        raise ValueError('此校系尚未完成備審分析，請先完成備審分析。')
+    topics = read_json(folder / 'topics.json')
+    identity = portfolio_identity(directory)
+    recent = recent_sessions(session_records(), target, identity, lambda t: path_for(school_id(**t)))
+    topics = rotate_questions(topics, recent, target['department'])
     session = InterviewSession(topics, None)
     session.start()
     record = {'id': str(uuid4()), 'target': target, 'mode': mode, 'noPortfolio': no_portfolio, 'portfolioIdentity': identity, 'createdAt': datetime.now(timezone.utc).isoformat(), 'answers': [], 'snapshot': session.snapshot()}
@@ -222,6 +193,8 @@ def turn(key, payload):
     with LOCK:
         path = file_for(key)
         record = load_session(key)
+        if record.get('noPortfolio') and not record['snapshot']['runtime']['finished']:
+            raise ValueError('未上傳備審的練習已關閉。請先完成備審分析再開始模擬面試。')
         snapshot = record['snapshot']
         runtime = snapshot['runtime']
         if payload.get('retryOnly') and runtime['pending_answer'] is None:
@@ -243,9 +216,9 @@ def turn(key, payload):
                 raise ValueError('回答格式不正確')
             duration = min(duration, session.remaining_answer_seconds())
             clock[0] += duration
-            session.queue_answer(text, timed_out=bool(payload.get('timedOut')) or not text.strip())
+            session.queue_answer(text, timed_out=bool(payload.get('timedOut')))
             record['answers'].append({'question': session.pending['text'], 'text': text,
-                'duration': duration, 'timedOut': bool(payload.get('timedOut')),
+                'duration': duration, 'timedOut': session.pending_answer['timed_out'],
                 'metrics': payload.get('metrics'), 'mode': payload.get('mode'), 'requestId': payload.get('requestId')})
             record['snapshot'] = session.snapshot()
             save_session(record)
@@ -293,7 +266,8 @@ async def endpoint(request):
 
 async def active_endpoint(request):
     sessions = await run_in_threadpool(saved_sessions, False)
-    return response([{k: info[k] for k in ('id','target','topicIndex','topicCount','topicType','questionNumber','awaitingRetry')} for info in sessions])
+    return response([{k: info[k] for k in ('id','target','mode','topicIndex','topicCount','topicType','questionNumber','awaitingRetry')}
+                     for info in sessions if not info.get('noPortfolio')])
 
 
 async def progress_endpoint(request):
@@ -355,11 +329,11 @@ def review_report(key):
         if not record['snapshot']['finished']:
             raise ValueError('Interview not finished')
         prior = record.get('report_review')
-        if not prior or prior.get('version') != 2 or not prior.get('complete'):
+        if not prior or not prior.get('complete'):
             def checkpoint(partial):
                 record['report_review'] = partial
                 save_session(record)
-            record['report_review'] = evaluate(record, prior if prior and prior.get('version')==2 else None, checkpoint)
+            record['report_review'] = evaluate(record, prior if prior and prior.get('version') == REVIEW_VERSION else None, checkpoint)
             save_session(record)
         return view(record)
 

@@ -90,11 +90,25 @@ def mark_all_read(user_id):
     return {'unread': 0}
 
 
+def mark_notice_read(user_id, notice_id):
+    ensure_schema()
+    with pg.connect() as conn:
+        conn.execute('UPDATE public.user_notifications SET read_at=now() '
+                     'WHERE user_id=%s AND id=%s AND read_at IS NULL', (user_id, notice_id))
+
+
 async def notifications_endpoint(request):
     user = pg.owner.get()
     if user is None:
         return response({'unread': 0, 'items': []})
     user_id = UUID(str(user))
+    if request.path_params.get('notice_id'):
+        try:
+            notice_id = UUID(request.path_params['notice_id'])
+        except ValueError:
+            return response({'error': '找不到這筆通知。'}, 404)
+        await run_in_threadpool(mark_notice_read, user_id, notice_id)
+        return response({'ok': True})
     if request.method == 'POST':
         return response(await run_in_threadpool(mark_all_read, user_id))
     return response(await run_in_threadpool(listing, user_id))
@@ -103,4 +117,5 @@ async def notifications_endpoint(request):
 routes = [
     Route('/api/notifications', notifications_endpoint, methods=['GET']),
     Route('/api/notifications/read', notifications_endpoint, methods=['POST']),
+    Route('/api/notifications/{notice_id}/read', notifications_endpoint, methods=['POST']),
 ]

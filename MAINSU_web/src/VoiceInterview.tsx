@@ -5,9 +5,10 @@ import type { ApplicationTarget } from "./PortfolioManager";
 import { scores } from "./reportScores";
 import { saveFreeReport, workspaceStorage } from "./workspace";
 
-export type Answer = {question:string;text:string;duration:number;timedOut:boolean;metrics?:SpeechMetrics;mode:string;requestId?:string;kind?:string;topicIndex?:number;gaps?:string[];analysisScores?:Record<string,number>|null;targetGap?:string|null;followupReason?:string|null};
-export type TopicSummary = {title:string;reasoning?:string;gaps?:string[];relevance_score?:number|null;relevance_status?:string;termination_reason?:string;status?:string;scores?:Record<string,number>|null;followup_count?:number;restate_count?:number;answer_seconds?:number;timed_out_answers?:number;consistency_issues?:{issue_type?:string;note?:string;portfolio_evidence?:string;answer_evidence?:string;portfolio_sources?:{page?:number}[]}[]};
-export type Session = {id:string;mode?:"voice"|"text";noPortfolio?:boolean;reportReview?:{version:number;complete?:boolean;questions:{number:number;relevance:number|null;consistency:number|null;consistencyStatus?:string;advice:string}[]}|null;topicIndex?:number;topicCount?:number;topicType?:string;topicTitle?:string;questionNumber?:number;completedAt?:string;dateEstimated?:boolean;target?:ApplicationTarget;pending?:{text:string;question_kind:string}|null;remaining:number;finished:boolean;awaitingRetry?:boolean;answers:Answer[];summary?:{topics?:TopicSummary[];elapsed_seconds?:number;total_questions?:number;termination_reason?:string;pass_threshold?:number};error?:string};
+export type Answer = {question:string;text:string;duration:number;timedOut:boolean;metrics?:SpeechMetrics;mode:string;requestId?:string;kind?:string;topicIndex?:number;gaps?:string[];analysisScores?:Record<string,number|null>|null;analysisDetails?:Record<string,Record<string,number|null>>|null;gapItems?:{label:string;score:number}[];liveRelevance?:number|null;targetGap?:string|null;followupReason?:string|null};
+type ConsistencySummary = {score:number|null;findings:{number:number;fact:string;deduction:number;portfolio_quote:string;answer_quote:string}[]};
+export type TopicSummary = {title:string;reasoning?:string;gaps?:string[];relevance_score?:number|null;relevance_status?:string;termination_reason?:string;status?:string;scores?:Record<string,number|null>|null;followup_count?:number;restate_count?:number;answer_seconds?:number;timed_out_answers?:number;consistency_issues?:{issue_type?:string;note?:string;portfolio_evidence?:string;answer_evidence?:string;portfolio_sources?:{page?:number}[]}[]};
+export type Session = {id:string;mode?:"voice"|"text";noPortfolio?:boolean;reportReview?:{version:number;complete?:boolean;consistencySummary?:ConsistencySummary|null;questions:{number:number;relevance:number|null;consistency:number|null;consistencyStatus?:string;advice:string}[]}|null;topicIndex?:number;topicCount?:number;topicType?:string;topicTitle?:string;questionNumber?:number;completedAt?:string;dateEstimated?:boolean;target?:ApplicationTarget;pending?:{text:string;question_kind:string;final?:boolean}|null;remaining:number;finished:boolean;awaitingRetry?:boolean;answers:Answer[];summary?:{topics?:TopicSummary[];elapsed_seconds?:number;total_questions?:number;termination_reason?:string;pass_threshold?:number};error?:string};
 const key = "mainsu.voice.active.v1";
 const pendingKey = "mainsu.voice.pending.v1";
 const freeKey = "mainsu.voice.free.active.v1";
@@ -24,7 +25,7 @@ async function api(url:string, body?:unknown):Promise<Session> {
   if (!response.ok || !data) throw new Error(data?.error || "連線失敗，請重新連線。");
   return data;
 }
-export function VoiceInterview({accountId,target,free=false,mode,noPortfolio=false,resumeId,onExit,renderReport}:{accountId:string;target?:ApplicationTarget;free?:boolean;mode:"voice"|"text";noPortfolio?:boolean;resumeId?:string;onExit:()=>void;renderReport?:(session:Session)=>React.ReactNode}) {
+export function VoiceInterview({accountId,target,free=false,mode,cameraPreview=false,resumeId,onExit,renderReport}:{accountId:string;target?:ApplicationTarget;free?:boolean;mode:"voice"|"text";cameraPreview?:boolean;resumeId?:string;onExit:()=>void;renderReport?:(session:Session)=>React.ReactNode}) {
   const storage = workspaceStorage(accountId);
   const readStored = storage.read;
   function queued(id: string) {
@@ -53,6 +54,7 @@ export function VoiceInterview({accountId,target,free=false,mode,noPortfolio=fal
   const [cameraOn,setCameraOn] = useState(false);
   const [cameraError,setCameraError] = useState("");
   const [cameraBusy,setCameraBusy] = useState(false);
+  const autoPreviewRequested = useRef(false);
   const cameraStream = useRef<MediaStream|null>(null);
   const videoRef = useRef<HTMLVideoElement|null>(null);
   function stopCamera(){cameraStream.current?.getTracks().forEach(track=>track.stop());cameraStream.current=null;setCameraOn(false);}
@@ -115,7 +117,7 @@ export function VoiceInterview({accountId,target,free=false,mode,noPortfolio=fal
       if(!target)throw new Error("請先選擇校系");
       const list=await fetch("/api/voice-interviews/active").then(r=>{if(!r.ok)throw Error("暫時無法取得面試進度，請重試。");return r.json() as Promise<ActiveSession[]>;});
       const saved=list.find(x=>x.id===resumeId);
-      const next=saved?await api("/api/voice-interviews/"+saved.id):await api("/api/voice-interviews",{...target,mode,noPortfolio});
+      const next=saved?await api("/api/voice-interviews/"+saved.id):await api("/api/voice-interviews",{...target,mode});
       setResumed(!!saved);storage.write(key,{id:next.id,target});
       const checkpoint=readStored<DraftCheckpoint>(checkpointKey(next.id));
       if(next.mode)setModeNow(next.mode);
@@ -191,6 +193,12 @@ export function VoiceInterview({accountId,target,free=false,mode,noPortfolio=fal
     return ()=>clearInterval(timer);
   },[phase]);
   useEffect(()=>{const save=()=>{if(phase==="answering")saveDraft();};window.addEventListener("pagehide",save);return()=>window.removeEventListener("pagehide",save);},[phase,session,modeNow]);
+  useEffect(()=>{
+    if(cameraPreview && modeNow==="voice" && phase==="ready" && !autoPreviewRequested.current){
+      autoPreviewRequested.current=true;
+      void startCamera();
+    }
+  },[cameraPreview,modeNow,phase]);
   if(phase==="report"&&session)return renderReport?renderReport(session):<VoiceReport session={session} free={free} onExit={onExit}/>;
   const status:Record<string,string> = {loading:"建立面試中",ready:"準備開始",reading:"教授正在朗讀",starting:"啟動麥克風",answering:"作答中",stopping:"整理回答",analyzing:"AI 分析中",retry:"面試已暫停",failed:"連線失敗",captureError:"收音異常",confirmMic:"確認麥克風"};
   const kind = session?.pending?.question_kind;
@@ -202,7 +210,7 @@ export function VoiceInterview({accountId,target,free=false,mode,noPortfolio=fal
     <main className="voice-room-grid">
       <aside className="voice-room-videos">
         <section className="voice-room-card"><div className="voice-room-label">AI 面試教授 <span>虛擬面試官</span></div><div className="voice-professor-screen"><div className="voice-professor-avatar" aria-hidden="true">AI</div><strong>{phase==="reading"?"正在提問":phase==="analyzing"?"正在分析回答":"AI 教授"}</strong></div></section>
-        <section className="voice-room-card"><div className="voice-room-label">我的攝影機 <span>{cameraOn?"預覽中":"已關閉"}</span></div><div className="voice-camera-screen"><video ref={videoRef} autoPlay muted playsInline style={{visibility:cameraOn?"visible":"hidden"}}/>{!cameraOn&&<div className="voice-camera-placeholder"><strong>攝影機尚未開啟</strong></div>}</div><div className="voice-camera-controls"><button className="voice-action-btn" disabled={cameraBusy} onClick={()=>cameraOn?stopCamera():void startCamera()}>{cameraBusy?"開啟中…":cameraOn?"關閉攝影機":"開啟攝影機"}</button></div>{cameraError&&<p role="alert" className="voice-room-error">{cameraError}</p>}</section>
+        {session&&modeNow==="voice"&&<section className="voice-room-card"><div className="voice-room-label">我的攝影機 <span>{cameraOn?"預覽中":"已關閉"}</span></div><div className="voice-camera-screen"><video ref={videoRef} autoPlay muted playsInline style={{visibility:cameraOn?"visible":"hidden"}}/>{!cameraOn&&<div className="voice-camera-placeholder"><strong>攝影機尚未開啟</strong></div>}</div><div className="voice-camera-controls"><button className="voice-action-btn" disabled={cameraBusy} onClick={()=>cameraOn?stopCamera():void startCamera()}>{cameraBusy?"開啟中…":cameraOn?"關閉攝影機":"開啟攝影機"}</button></div><p className="voice-room-label">畫面僅供本機預覽，面部分析尚未開放。</p>{cameraError&&<p role="alert" className="voice-room-error">{cameraError}</p>}</section>}
       </aside>
       <section className="voice-room-content">
         <div className="voice-room-card voice-stage"><div className="voice-room-label">面試階段 <span>{resumed?"已接續上次面試":"新面試"}</span></div><div className="voice-stage-steps">{Array.from({length:session?.topicCount??3},(_,i)=><div key={i} className={i===topicIndex?"current":i<topicIndex?"done":""}>{i+1}. {i===0?"自我介紹":free?"其他主題":"學習歷程"}</div>)}</div><p>目前：{topicLabel}{session?.topicTitle?` · ${session.topicTitle}`:""}</p></div>
@@ -236,11 +244,11 @@ export function VoiceInterview({accountId,target,free=false,mode,noPortfolio=fal
 
 export function VoiceReport({session,free=false,onExit}:{session:Session;free?:boolean;onExit:()=>void}) { return <div className="answer-panel" style={{width:"min(100%, 1000px)",maxWidth:1000,margin:"32px auto"}}><h1>本場面試報告</h1><p>作答 {session.answers.length} 次 · {free?"免費練習":"個人化面試"}</p>{session.answers.map((a,i)=><section className="card" key={i}><h2>{i+1}. {a.question}</h2><p>{a.text||"未作答"}</p><p>作答 {a.duration.toFixed(1)} 秒 {a.timedOut?"· 超時":""}</p>{a.metrics?<><p>語速：{a.metrics.rate??"資料不足"} 字／分鐘；聲音活動：{a.metrics.audibleSeconds} 秒</p><p>填充詞：{Object.entries(a.metrics.fillers).filter(([,n])=>n).map(([w,n])=>w+" "+n+" 次").join("、")||"未辨識到"}</p><p>停頓估計：{a.metrics.pauses.length} 次，合計 {a.metrics.pauses.reduce((total,p)=>total+p.duration,0).toFixed(1)} 秒（音量門檻估計）</p><p>改善建議：{a.metrics.pauses.length?"練習分段說明，但保留自然思考停頓。":"練習清楚表達重點，避免刻意加快語速。"}</p>{a.metrics.recognitionWarning&&<p>辨識待核對：{a.metrics.recognitionWarning}</p>}{!a.metrics.sufficient&&<p>語音資料不足，不計口語分數。</p>}</>:<p>文字作答，無語音分析資料。</p>}</section>)}{session.summary?.topics?.map((t,i)=><section className="card" key={i}><h3>{t.title}</h3><p>{t.relevance_status||"未評估"} · {t.termination_reason}</p><p>{t.reasoning}</p></section>)}<button className="voice-action-btn" onClick={onExit}>返回總覽</button></div>; }
 
-export function ResumeInterviews({accountId,onResume,onFree}:{accountId:string;onResume:(target:ApplicationTarget,id:string)=>void;onFree:()=>void}){
-  const [items,setItems]=useState<ActiveSession[]>([]);const [failed,setFailed]=useState(false);const freeSaved=workspaceStorage(accountId).read<Session>(freeKey);
+export function ResumeInterviews({onResume}:{onResume:(target:ApplicationTarget,id:string)=>void}){
+  const [items,setItems]=useState<ActiveSession[]>([]);const [failed,setFailed]=useState(false);
   useEffect(()=>{let live=true;fetch("/api/voice-interviews/active").then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{if(live)setItems(data);}).catch(()=>{if(live)setFailed(true);});return()=>{live=false;};},[]);
-  if(!items.length&&!freeSaved&&!failed)return null;
-  return <section className="voice-room-card resume-card"><h2>未完成的面試</h2>{failed&&<p>暫時無法取得面試進度，請重新載入。</p>}{items.map(item=><div className="resume-row" key={item.id}><div><strong>{item.target.school} · {item.target.department}</strong><p>{item.topicType||"面試中"} · 第 {item.questionNumber} 題 · {item.awaitingRetry?"等待分析":"尚未完成"}</p></div><button className="voice-action-btn" onClick={()=>onResume(item.target,item.id)}>繼續上次面試</button></div>)}{freeSaved&&!freeSaved.finished&&<div className="resume-row"><div><strong>免費練習</strong><p>第 {freeSaved.answers.length+1} 題</p></div><button className="voice-action-btn" onClick={onFree}>繼續上次面試</button></div>}</section>;
+  if(!items.length&&!failed)return null;
+  return <section className="voice-room-card resume-card"><h2>未完成的面試</h2>{failed&&<p>暫時無法取得面試進度，請重新載入。</p>}{items.map(item=><div className="resume-row" key={item.id}><div><strong>{item.target.school} · {item.target.department}</strong><p>{item.topicType||"面試中"} · 第 {item.questionNumber} 題 · {item.awaitingRetry?"等待分析":"尚未完成"}</p></div><button className="voice-action-btn" onClick={()=>onResume(item.target,item.id)}>繼續上次面試</button></div>)}</section>;
 }
 
 export function VoiceHistory({onSelect,records}:{onSelect?:(session:Session)=>void;records:Session[]}) {

@@ -41,7 +41,7 @@ class InterviewSession:
             raise RuntimeError('上一份回答尚待分析，請先重試或保存離開')
         if self.finished or self.pending is None:
             raise RuntimeError('No pending question')
-        if not isinstance(answer, str) or (not answer.strip() and not timed_out):
+        if not isinstance(answer, str):
             raise ValueError('請輸入文字回答')
         age = self.clock() - self.pending['asked_at']
         self.pending_answer = {'answer': answer, 'timed_out': timed_out or age >= (90 if self.index == 0 else 120),
@@ -122,8 +122,8 @@ class InterviewSession:
         return self._next_topic()
 
     def _next_topic(self):
-        if self.elapsed() >= 1200 or self.total_questions >= 15:
-            return self._finish('全場時間或題數達上限')
+        if 1200 - self.elapsed() < MIN_FOLLOWUP_REMAINING_SECONDS or self.total_questions >= 15:
+            return self._finish('全場剩餘時間不足或題數達上限')
         self.index += 1
         if self.index >= len(self.topics):
             return self._finish('所有主題已完成')
@@ -134,8 +134,11 @@ class InterviewSession:
     def _ask(self, text, kind):
         if kind != 'restate':
             self.total_questions += 1
+        answer_limit = 90 if self.index == 0 else 120
+        final = self.total_questions >= 15 or 1200 - self.elapsed() < answer_limit
         self.pending = {'kind': 'question', 'question_kind': kind, 'text': text,
-                        'topic_index': self.index, 'asked_at': self.clock()}
+                        'topic_index': self.index, 'asked_at': self.clock(),
+                        'answer_limit': answer_limit, 'final': final}
         self._log('question', question_kind=kind, text=text, topic_index=self.index,
                   total_questions=self.total_questions, asked_at=datetime.now(timezone.utc).isoformat())
         return self.pending
@@ -148,6 +151,8 @@ class InterviewSession:
     def remaining_answer_seconds(self):
         if self.finished or self.pending is None:
             return 0
+        if 'answer_limit' in self.pending:
+            return max(0, self.pending['answer_limit'] - (self.clock() - self.pending['asked_at']))
         limit = 90 if self.index == 0 else 120
         return max(0, min(limit - (self.clock()-self.pending['asked_at']),
                           240-self.topic_elapsed(), 1200-self.elapsed()))
@@ -168,6 +173,35 @@ class InterviewSession:
         self.queue_answer(answer, timed_out)
         return self.process_answer()
 
+    def _restate(self, reason):
+        if any(event.get('question_kind') == 'restate' for event in self.log):
+            return self._end_topic(reason)
+        time_end = self._followup_time_guard()
+        if time_end is not None:
+            return time_end
+        self.active['rephrased'] = True
+        return self._ask(self.pending['text'], 'restate')
+
+    def _intro(self, topic):
+        if self.active['followups']:
+            return self._end_topic('自我介紹追問已完成')
+        time_end = self._followup_time_guard()
+        if time_end is not None:
+            return time_end
+        followup = self.services.intro_followup(topic, self.active['qa_history'])
+        if not followup:
+            return self._end_topic('自介沒有可追問的備審外重要內容')
+        return self._ask_followup(followup)
+
+    def _ask_followup(self, followup):
+        time_end = self._followup_time_guard()
+        if time_end is not None:
+            return time_end
+        self.active['followups'] += 1
+        self.outside_followups += int(followup['targets_outside_portfolio'])
+        self._log('followup_reason', topic_index=self.index, **followup)
+        return self._ask(followup['follow_up_question'], 'followup')
+
     def _submit_queued(self):
         answer = self.pending_answer['answer']
         timed_out = self.pending_answer['timed_out']
@@ -176,26 +210,21 @@ class InterviewSession:
         self._log('answer', topic_index=self.index, question=self.pending['text'],
                   answer=answer, answer_elapsed=round(answer_elapsed, 3), timed_out=timed_out,
                   submitted_by='timeout' if timed_out else 'enter')
-        if self.elapsed() >= 1200:
-            self._log('topic_end', topic_index=self.index, reason='全場時間達上限')
-            return self._finish('全場時間達 20 分鐘')
-        if self.topic_elapsed() >= 240:
-            return self._end_topic('本主題時間達 4 分鐘')
+        final = self.pending.get('final') or self.total_questions >= 15 or self.elapsed() >= 1200
         no_content = no_content_reason(answer)
         if no_content:
             self._log('answer_check', topic_index=self.index, has_content=False,
-                      reason=no_content, relevance_computed=False)
-            if self.total_questions >= 15:
-                return self._finish('全場題數達 15 題')
-            if self.active['rephrased']:
-                return self._end_topic('重述一次後仍未實質作答')
-            time_end = self._followup_time_guard()
-            if time_end is not None:
-                return time_end
-            self.active['rephrased'] = True
-            return self._ask(self.pending['text'], 'restate')
+                      reason=no_content, relevance_computed=False,
+                      live_relevance=0 if timed_out and not answer.strip() else None)
+            if final:
+                return self._finish('最後一題作答已完成')
+            return self._restate('未實質作答，且本場重述機會已用完')
         # Placeholder attempts stay in the raw log but never enter model context.
         self.active['qa_history'].append((self.pending['text'], answer))
+        if self.index == 0:
+            if final:
+                return self._finish('最後一題作答已完成')
+            return self._intro(topic)
         relevance = self.services.relevance(self.pending['text'], answer)
         score = relevance['relevance_score']
         if not isinstance(score, (int, float)) or not math.isfinite(score):
@@ -203,47 +232,35 @@ class InterviewSession:
         assessment = self.services.assess(topic, self.active['qa_history'])
         validate_details(assessment['details'])
         gap = detect_gap(assessment['details'], self.active['details'],
-                         self.active['followups'], 1 if self.index == 0 else 2,
+                         self.active['followups'], 2,
                          self.total_questions, self.elapsed(), self.topic_elapsed())
         self.active['details'] = gap['details']
         self._log('analysis', topic_index=self.index, relevance=relevance, relevance_scope='current_question',
                   relevance_status='切題' if score >= .6 else ('可能離題' if score >= .4 else '離題'),
                   assessment=assessment, gap=gap)
         # Overall/time limits precede relevance and completeness decisions.
-        if gap['decision'] == 'end_interview':
-            self._log('topic_end', topic_index=self.index, reason=gap['reason'])
-            return self._finish(gap['reason'])
+        if final or gap['decision'] == 'end_interview':
+            reason = gap['reason'] if gap['decision'] == 'end_interview' else '最後一題已完成檢核'
+            self._log('topic_end', topic_index=self.index, reason=reason)
+            return self._finish(reason)
         if self.topic_elapsed() >= 240:
             return self._end_topic('本主題時間達 4 分鐘')
         if score < .4:
-            if self.active['rephrased']:
-                return self._end_topic('重述一次後，本次回答相關度仍低於 0.4')
-            self.active['rephrased'] = True
-            return self._ask(self.pending['text'], 'restate')
+            return self._restate('回答相關度低於 0.4，且本場重述機會已用完')
         if gap['decision'] == 'switch_topic':
             return self._end_topic(gap['reason'])
-        allow_outside = self.outside_followups < 1
-        if self.index == 0 and (not assessment.get('mentions_outside_portfolio') or not allow_outside):
-            return self._end_topic('自介沒有可追問的備審外重要內容')
         time_end = self._followup_time_guard()
         if time_end is not None:
             return time_end
-        followup = self.services.followup(topic, self.active['qa_history'], gap, allow_outside)
-        outside = followup['targets_outside_portfolio']
-        if (outside and not allow_outside) or (self.index == 0 and not outside):
+        followup = self.services.followup(topic, self.active['qa_history'], gap, False)
+        if followup['targets_outside_portfolio']:
             return self._end_topic('生成追問不符合備審外內容限制')
         # Model latency counts toward topic and overall clocks.
         if self.elapsed() >= 1200:
             return self._finish('全場時間達 20 分鐘')
         if self.topic_elapsed() >= 240:
             return self._end_topic('本主題時間達 4 分鐘')
-        time_end = self._followup_time_guard()
-        if time_end is not None:
-            return time_end
-        self.active['followups'] += 1
-        self.outside_followups += int(outside)
-        self._log('followup_reason', topic_index=self.index, **followup)
-        return self._ask(followup['follow_up_question'], 'followup')
+        return self._ask_followup({**followup, 'gap_items': gap['gap_items']})
 
     def snapshot(self):
         from results_summary import build_summary

@@ -3,6 +3,7 @@ from contextvars import ContextVar
 import gzip
 from datetime import datetime, timezone
 from hashlib import md5
+import json
 from pathlib import Path, PurePosixPath
 import os
 from tempfile import NamedTemporaryFile
@@ -214,6 +215,21 @@ def persist_portfolio(directory, files=None, user_id=None, *, school_key=None, c
     if user_id is None:
         return
     with portfolio_lock, connect() as conn:
+        conn.execute('SELECT id FROM public.users WHERE id=%s FOR NO KEY UPDATE', (user_id,))
+        if create:
+            manifest = json.loads((directory / 'submission.json').read_text(encoding='utf-8'))
+            for document in manifest['files']:
+                source = document.get('source')
+                if source and source['portfolio'] != school_key and not conn.execute(
+                    'SELECT 1 FROM public.web_portfolio_files WHERE portfolio_key=%s AND path=%s',
+                    (f"{UUID(str(user_id))}:{source['portfolio']}", f"{source['file']}.pdf"),
+                ).fetchone():
+                    raise ValueError('選用的備審檔案已被刪除，請重新選擇。')
+        elif not conn.execute(
+            "SELECT 1 FROM public.web_portfolio_files WHERE portfolio_key=%s AND path='submission.json'",
+            (f'{UUID(str(user_id))}:{school_key or directory.name}',),
+        ).fetchone():
+            raise FileNotFoundError('備審資料已被刪除。')
         save_portfolio_files(conn, user_id, directory, files if files is not None else files_in(directory),
                              school_key=school_key, create=create)
 
@@ -221,6 +237,8 @@ def persist_portfolio(directory, files=None, user_id=None, *, school_key=None, c
 def hydrate_portfolios(user_id, root):
     """Populate the parser cache only with changed files belonging to this account."""
     import re
+    from shutil import rmtree
+    from web_deletions import approved_and_gone
 
     with portfolio_lock, connect() as conn:
         rows = conn.execute(
@@ -252,15 +270,14 @@ def hydrate_portfolios(user_id, root):
             finally:
                 staged.unlink(missing_ok=True)
             portfolio_versions[target] = item['updated_at']
-    # A portfolio deleted after an approved request may still sit in this computer's cache.
-    from shutil import rmtree
-    from web_deletions import approved_and_gone
-
-    present = {row['portfolio_key'].rsplit(':', 1)[-1] for row in rows}
-    for school in approved_and_gone(user_id, present):
-        stale = root / 'portfolios' / school
-        if re.fullmatch(r'[a-f0-9]{64}', school) and stale.is_dir():
-            rmtree(stale, ignore_errors=True)
+        # Deletion receipts also invalidate cached copies on other computers.
+        present = {row['portfolio_key'].rsplit(':', 1)[-1] for row in rows}
+        for school in approved_and_gone(user_id, present):
+            stale = root / 'portfolios' / school
+            if re.fullmatch(r'[a-f0-9]{64}', school) and stale.is_dir():
+                rmtree(stale, ignore_errors=True)
+                for path in [path for path in portfolio_versions if stale in path.parents]:
+                    portfolio_versions.pop(path, None)
 
 
 def verify_schema():

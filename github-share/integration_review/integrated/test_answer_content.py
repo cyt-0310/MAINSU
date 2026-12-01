@@ -42,9 +42,11 @@ class AnswerContentTests(unittest.TestCase):
         self.assertFalse(any(row['kind'] == 'analysis' for row in session.log))
         self.assertEqual(session.log[-2]['relevance_computed'], False)
         session.submit('我主動協調團員並整理排練時間')
-        self.assertEqual(services.relevance.call_count, 1)
-        self.assertNotIn('測試回答範例', services.relevance.call_args.args[1])
-        history = services.assess.call_args.args[1]
+        services.relevance.assert_not_called()
+        services.assess.assert_not_called()
+        services.intro_followup.assert_called_once()
+        history = services.intro_followup.call_args.args[1]
+        self.assertNotIn('測試回答範例', history[0][1])
         self.assertEqual(len(history), 1)
         self.assertEqual(len([e for e in session.log if e['kind'] == 'answer']), 2)
 
@@ -53,7 +55,7 @@ class AnswerContentTests(unittest.TestCase):
         session.submit('測試回答範例：')
         self.assertEqual(session.submit('待補')['topic_index'], 1)
         end = next(row for row in session.log if row['kind'] == 'topic_end')
-        self.assertEqual(end['reason'], '重述一次後仍未實質作答')
+        self.assertIn('本場重述機會已用完', end['reason'])
         self.assertEqual(end['followups'], 0)
         services.assess.assert_not_called()
 

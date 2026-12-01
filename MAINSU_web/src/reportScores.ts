@@ -31,22 +31,27 @@ export function scores(session:Session) {
   const weights=scoreWeights(textMode);
   const topics=session.summary?.topics??[];
   const rows=session.reportReview?.questions??[];
+  const review=session.reportReview;
+  const consistency=review?.version===3
+    ? review.consistencySummary?.score ?? null
+    : rows.some(row=>row.consistency===100) ? 100 : null;
   const groups=topics.map((t,i)=>{
     const answers=session.answers.map((a,j)=>({a,j})).filter(({a})=>a.topicIndex===i);
     const c=mean(['trait','depth','exp'].map(k=>t.scores?.[k]));
     const r=mean(answers.map(({j})=>rows.find(x=>x.number===j+1)?.relevance));
-    const consistency=mean(answers.map(({j})=>rows.find(x=>x.number===j+1)?.consistency));
     const oral=textMode?null:mean(answers.map(({a})=>oralParts(a)?.total));
-    const valid=[[c,weights.completeness],[r,weights.relevance],[consistency,weights.consistency],[oral,weights.oral]].filter(([v])=>v!==null) as number[][];
+    const valid=[[c,weights.completeness],[r,weights.relevance],[oral,weights.oral]].filter(([v])=>v!==null) as number[][];
     const total=valid.length?valid.reduce((sum,[v,w])=>sum+v*w,0)/valid.reduce((sum,[,w])=>sum+w,0):null;
-    return {completeness:c,relevance:r,consistency,oral,total};
+    return {completeness:c,relevance:r,oral,total};
   });
   const completeness=mean(groups.map(g=>g.completeness));
   const relevance=mean(groups.map(g=>g.relevance));
-  const consistency=mean(groups.map(g=>g.consistency));
   const oral=mean(groups.map(g=>g.oral));
   // Do not silently treat a failed or unfinished AI assessment as not applicable.
-  const total=session.reportReview?.complete&&relevance!==null?mean(groups.map(g=>g.total)):null;
+  const content=mean(groups.map(g=>g.total));
+  const total=review?.complete&&relevance!==null&&content!==null
+    ? consistency===null?content:content*(1-weights.consistency)+consistency*weights.consistency
+    : null;
   return {total,completeness,relevance,consistency,oral};
 }
 export function isTextSession(session:Session) {

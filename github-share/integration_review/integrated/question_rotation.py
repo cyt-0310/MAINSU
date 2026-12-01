@@ -73,8 +73,18 @@ def recent_sessions(records, target, identity, directory_for):
     return [record for _, _, record in sorted(candidates, key=order, reverse=True)[:3]]
 
 def rotate_questions(topics, history, department):
-    old = [t for r in history for t in r.get('snapshot', {}).get('topics', [])
-           if t.get('event_id') and t.get('type') == '學習歷程']
+    old = []
+    for record in history:
+        snapshot = record.get('snapshot') or {}
+        planned = snapshot.get('topics', [])
+        for entry in snapshot.get('log', []):
+            index = entry.get('topic_index')
+            if (entry.get('kind') != 'question' or entry.get('question_kind') != 'main'
+                    or type(index) is not int or not 0 <= index < len(planned)):
+                continue
+            topic = planned[index]
+            if topic.get('event_id') and topic.get('type') == '學習歷程':
+                old.append({**topic, 'question': entry.get('text') or topic.get('question')})
     used_questions = {norm(t.get('question')) for t in old}
     result = []
     for original in topics:

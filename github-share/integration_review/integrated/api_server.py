@@ -1,5 +1,15 @@
 """HTTP entry point for MAINSU portfolio uploads."""
 import sys
+from pathlib import Path
+
+# The Windows launcher can use pgAdmin as a fallback source of psycopg.
+# Resolve application dependencies from MAINSU's virtual environment first.
+for entry in tuple(sys.path):
+    path = Path(entry)
+    if path.name.lower() == 'site-packages' and any(part.lower() == 'pgadmin 4' for part in path.parts):
+        sys.path.remove(entry)
+        sys.path.append(entry)
+
 from starlette.applications import Starlette
 
 from web_portfolios import routes

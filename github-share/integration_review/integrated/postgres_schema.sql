@@ -1,4 +1,5 @@
 BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('mainsu:deletion-schema', 0));
 
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS point_balance integer NOT NULL DEFAULT 0
     CHECK (point_balance >= 0);
@@ -6,7 +7,7 @@ ALTER TABLE public.users ADD COLUMN IF NOT EXISTS point_balance integer NOT NULL
 -- Administrators can open the admin console (web_admin.py).
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false;
 
--- Approved portfolio deletions per account; at most 3 (web_deletions.py DELETE_LIMIT).
+-- Successful self-service portfolio deletions per account (web_deletions.py DELETE_LIMIT).
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS portfolio_self_delete_count integer NOT NULL DEFAULT 0
     CHECK (portfolio_self_delete_count BETWEEN 0 AND 3);
 
@@ -72,7 +73,19 @@ CREATE TABLE IF NOT EXISTS public.web_portfolio_deletion_requests (
 CREATE UNIQUE INDEX IF NOT EXISTS web_portfolio_deletion_one_pending
     ON public.web_portfolio_deletion_requests (user_id, school_key) WHERE status = 'pending';
 
--- Each web request is mirrored into the originally designed portfolio_deletion_requests / notifications
+-- Legacy counts only tracked administrator approvals.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'web_portfolio_deletion_requests'
+            AND column_name = 'self_service') THEN
+        ALTER TABLE public.web_portfolio_deletion_requests ADD COLUMN self_service boolean NOT NULL DEFAULT false;
+        UPDATE public.users SET portfolio_self_delete_count = 0 WHERE portfolio_self_delete_count <> 0;
+    END IF;
+END $$;
+ALTER TABLE public.web_portfolio_deletion_requests ADD COLUMN IF NOT EXISTS submission_at text;
+
+-- Administrator requests are mirrored into the originally designed portfolio_deletion_requests / notifications
 -- tables under the same id. Those tables only lacked a "rejected" outcome, so allow it where they exist.
 DO $$
 BEGIN

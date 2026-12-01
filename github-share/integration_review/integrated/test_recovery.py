@@ -112,11 +112,11 @@ class RecoveryTests(unittest.TestCase):
     def test_failed_followup_rolls_back_and_retains_answer_after_restart(self):
         session, clock, services = self.make()
         clock.advance(15)
-        original = services.followup
+        original = services.intro_followup
         def fail(*args):
             clock.advance(300)
             raise TemporaryServiceError('busy')
-        services.followup = fail
+        services.intro_followup = fail
         with self.assertRaises(TemporaryServiceError):
             session.submit('已送出的回答')
         self.assertEqual(session.elapsed(), 15)
@@ -125,7 +125,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(any(row['kind'] == 'answer' for row in session.log))
         snapshot = json.loads(json.dumps(session.snapshot()))
         clock.advance(5000)
-        services.followup = original
+        services.intro_followup = original
         resumed = InterviewSession.restore(snapshot, services, clock)
         self.assertEqual(resumed.elapsed(), 15)
         clock.advance(200)
@@ -142,14 +142,14 @@ class RecoveryTests(unittest.TestCase):
 
     def test_success_after_long_retry_does_not_trigger_time_limits(self):
         session, clock, services = self.make()
-        original = services.assess
+        original = services.intro_followup
         def assess(*args):
             clock.advance(400)
             # The retry layer reports failed requests and waits to the session.
             from interview_gap_detection.api_retry import _excluded_time
             _excluded_time.get()(400)
             return original(*args)
-        services.assess = assess
+        services.intro_followup = assess
         clock.advance(20)
         self.assertEqual(session.submit('回答')['question_kind'], 'followup')
         self.assertEqual(session.elapsed(), 20)
@@ -164,7 +164,7 @@ class RecoveryTests(unittest.TestCase):
                 saved = json.loads(output.read_text(encoding='utf-8'))
                 self.assertEqual(saved['runtime']['pending_answer']['answer'], '不能遺失的回答')
                 raise TemporaryServiceError('busy')
-            services.assess = fail
+            services.intro_followup = fail
             with patch('run_text_interview.timed_input', return_value=('不能遺失的回答', False)), \
                  patch('builtins.input', return_value='q'):
                 run_interview(session, output)
@@ -177,7 +177,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_keyboard_interrupt_keeps_buffer_and_old_records_rejected(self):
         session, clock, services = self.make()
-        services.assess = lambda *args: (_ for _ in ()).throw(KeyboardInterrupt())
+        services.intro_followup = lambda *args: (_ for _ in ()).throw(KeyboardInterrupt())
         with self.assertRaises(KeyboardInterrupt):
             session.submit('已提交')
         self.assertEqual(session.pending_answer['answer'], '已提交')

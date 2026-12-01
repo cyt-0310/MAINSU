@@ -17,6 +17,10 @@ class SentenceEmbedder:
         return self._model.encode(texts, normalize_embeddings=True).tolist()
 
 
+class NoUsableEvents(ValueError):
+    pass
+
+
 def event_records(portfolio):
     units = {u['id']: u for u in portfolio['reading_units']}
     records = []
@@ -36,7 +40,7 @@ def event_records(portfolio):
             'subsections': event.get('subsections', []),
         })
     if not records:
-        raise ValueError('No source-linked candidate events; review event segmentation first')
+        raise NoUsableEvents('No source-linked candidate events; review event segmentation first')
     return records
 
 

@@ -39,8 +39,8 @@ def validate_details(details):
         if not isinstance(details[group], dict) or set(details[group]) != set(keys):
             raise ValueError(f'Invalid fields in {group}')
         for value in details[group].values():
-            if type(value) not in (int, float) or value not in (0, 0.5, 1):
-                raise ValueError('Scores must be 0, 0.5 or 1')
+            if value is not None and (type(value) not in (int, float) or value not in (0, .25, .5, .75, 1)):
+                raise ValueError('Scores must be 0, .25, .5, .75, 1 or null')
 
 
 def evaluate(request, portfolio):

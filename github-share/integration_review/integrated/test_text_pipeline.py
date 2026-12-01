@@ -50,6 +50,11 @@ class Services:
         return {'targets_outside_portfolio': self.outside and allow_outside,
                 'follow_up_question': '請具體說明你的行動？', 'follow_up_reason': '補足行動缺口'}
 
+    def intro_followup(self, topic, history):
+        if self.outside:
+            return {'targets_outside_portfolio': True, 'follow_up_question': '可以說明這段新經歷嗎？',
+                    'follow_up_reason': '了解備審外經歷'}
+
 
 class FakeEmbedder:
     model_name = 'deterministic-test-only'
@@ -80,36 +85,42 @@ class SessionTests(unittest.TestCase):
     def test_restate_once_without_count_and_then_switch(self):
         services = Services([.39, .39])
         s, _ = self.make(services)
-        event = s.submit('回答一')
+        event = s.submit('', timed_out=True)
         self.assertEqual(event['question_kind'], 'restate')
         self.assertEqual(s.total_questions, 1)
         self.assertEqual(s.active['followups'], 0)
-        event = s.submit('回答二')
+        event = s.submit('', timed_out=True)
         self.assertEqual(event['topic_index'], 1)
         self.assertEqual(s.total_questions, 2)
-        self.assertEqual(len(services.histories[-1]), 2)
-        self.assertTrue(any('仍低於' in e.get('reason', '') for e in s.log))
+        self.assertEqual(s.submit('第一個學習歷程回答')['topic_index'], 2)
+        self.assertEqual(sum(e.get('question_kind') == 'restate' for e in s.log), 1)
+        self.assertTrue(any('本場重述機會已用完' in e.get('reason', '') for e in s.log))
 
     def test_exact_point_four_allows_followup(self):
-        s, _ = self.make(Services([.4], outside=True))
-        event = s.submit('重要備審外經歷')
+        s, _ = self.make(Services([.4]))
+        s.submit('自介')
+        event = s.submit('學習歷程回答')
         self.assertEqual(event['question_kind'], 'followup')
-        self.assertEqual(s.total_questions, 2)
+        self.assertEqual(s.total_questions, 3)
 
     def test_recovered_restatement_can_followup(self):
-        s, _ = self.make(Services([.1, .6], outside=True))
-        s.submit('第一個回答')
+        s, _ = self.make(Services([.1, .6]))
+        s.submit('自介')
+        self.assertEqual(s.submit('第一個回答')['question_kind'], 'restate')
         self.assertEqual(s.submit('補充回答')['question_kind'], 'followup')
-        self.assertEqual(s.total_questions, 2)
+        self.assertEqual(s.total_questions, 3)
 
     def test_intro_one_followup_only(self):
-        s, _ = self.make(Services(outside=True))
+        services = Services(outside=True, value=1)
+        s, _ = self.make(services)
         s.submit('重要備審外內容')
         event = s.submit('追問回答')
         self.assertEqual(event['topic_index'], 1)
         self.assertEqual(s.outside_followups, 1)
         self.assertIsNone(s.active['details'])
         self.assertEqual(s.active['qa_history'], [])
+        self.assertEqual(services.histories, [])
+        self.assertEqual(services.questions, [])
 
     def test_intro_without_outside_moves_on(self):
         s, _ = self.make(Services())
@@ -122,8 +133,8 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(s.submit('主問回答')['question_kind'], 'followup')
         self.assertEqual(s.submit('追問一回答')['question_kind'], 'followup')
         self.assertEqual(s.submit('追問二回答')['topic_index'], 2)
-        self.assertEqual(services.questions[1:], ['問題1', '請具體說明你的行動？', '請具體說明你的行動？'])
-        self.assertEqual(services.relevance_answers[1:], [answer for _, answer in services.histories[-1]])
+        self.assertEqual(services.questions, ['問題1', '請具體說明你的行動？', '請具體說明你的行動？'])
+        self.assertEqual(services.relevance_answers, [answer for _, answer in services.histories[-1]])
 
     def timed_general(self):
         services = TimedServices()
@@ -148,7 +159,50 @@ class SessionTests(unittest.TestCase):
         clock.advance(180)
         self.assertEqual(s.submit('回答')['question_kind'], 'followup')
         self.assertEqual(services.followup_calls, 1)
-        self.assertEqual(s.remaining_answer_seconds(), 60)
+        self.assertEqual(s.remaining_answer_seconds(), 120)
+
+    def test_final_question_grants_full_time_and_assesses_answer(self):
+        s, clock, services = self.timed_general()
+        s.started = -1140
+        question = s.submit('回答')
+        self.assertTrue(question['final'])
+        self.assertEqual(s.remaining_answer_seconds(), 120)
+        resumed = InterviewSession.restore(s.snapshot(), services, clock)
+        self.assertEqual(resumed.remaining_answer_seconds(), 120)
+        clock.advance(100)
+        self.assertEqual(resumed.submit('補最後一題')['kind'], 'finished')
+        self.assertEqual(sum(row['kind'] == 'analysis' for row in resumed.log), 2)
+
+    def test_new_main_question_is_blocked_below_sixty_seconds(self):
+        s, clock = self.make(Services(value=1))
+        s.submit('這是自我介紹')
+        s.started = -1141
+        self.assertEqual(s.submit('這是學習歷程的回答')['kind'], 'finished')
+        self.assertEqual(s.total_questions, 2)
+
+    def test_quarter_scores_and_ranked_applicable_gap_items(self):
+        from bridge import validate_details
+        from interview_gap_detection.gap_detection import detect_gap
+        scores = details(None)
+        scores['ask'].update(skill_score=.25, attitude_score=.5)
+        scores['gibbs'].update(reflection_score=.25, challenge_score=.75)
+        validate_details(scores)
+        gap = detect_gap(scores, None, 0, 2, 2, 0, 0)
+        self.assertEqual(gap['scores'], {'trait':37.5, 'depth':50, 'exp':None})
+        self.assertEqual([item['key'] for item in gap['gap_items']],
+                         ['skill_score', 'reflection_score', 'attitude_score'])
+        next_scores = details(None)
+        next_scores['ask']['skill_score'] = .75
+        merged = detect_gap(next_scores, gap['details'], 1, 2, 3, 0, 0)
+        self.assertEqual(merged['details']['ask']['attitude_score'], .5)
+
+    def test_blank_timeout_records_zero_only_in_live_relevance(self):
+        from report_review import question_details
+        s, _ = self.make(Services())
+        s.submit('', timed_out=True)
+        row = question_details({'snapshot': s.snapshot()})[0]
+        self.assertEqual(row['liveRelevance'], 0)
+        self.assertNotIn('analysisScores', row)
 
     def test_generation_latency_can_cancel_followup_before_it_is_counted(self):
         s, clock, services = self.timed_general()
@@ -204,7 +258,7 @@ class SessionTests(unittest.TestCase):
     def test_restate_does_not_reset_topic_clock(self):
         s, clock = self.make(Services([.1]))
         clock.advance(80)
-        s.submit('離題回答')
+        self.assertEqual(s.submit('', timed_out=True)['question_kind'], 'restate')
         self.assertEqual(s.active['started'], 0)
         self.assertEqual(s.remaining_answer_seconds(), 90)
 

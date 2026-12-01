@@ -19,22 +19,22 @@ class QuestionBankPlan(BaseModel):
 
 # ---- 九、回答內容多維度檢驗 ----
 class STARScore(BaseModel):
-    why_score: float = Field(..., description="動機(Why): 1.0明確具體, 0.5概括提及, 0.0未提及")
-    how_score: float = Field(..., description="過程(How): 1.0明確具體步驟/細節, 0.5概括原則/模糊, 0.0未提及")
-    what_score: float = Field(..., description="結果(What/產出): 1.0明確成效/量化結果, 0.5概括產出/指導他人, 0.0未提及")
-    role_score: float = Field(..., description="角色(STAR-T): 1.0明確職責/幹部, 0.5僅提及團隊/社團背景, 0.0未提及")
-    action_score: float = Field(..., description="行動(STAR-A): 1.0具體執行動作, 0.5概括溝通/協調, 0.0未提及")
+    why_score: float | None = Field(..., description="動機(Why)，依題型不適用填 null，適用填 0、0.25、0.5、0.75 或 1")
+    how_score: float | None = Field(..., description="過程(How)，依題型不適用填 null，適用填 0、0.25、0.5、0.75 或 1")
+    what_score: float | None = Field(..., description="結果(What/產出)，依題型不適用填 null，適用填 0、0.25、0.5、0.75 或 1")
+    role_score: float | None = Field(..., description="角色(STAR-T)，依題型不適用填 null，適用填 0、0.25、0.5、0.75 或 1")
+    action_score: float | None = Field(..., description="行動(STAR-A)，依題型不適用填 null，適用填 0、0.25、0.5、0.75 或 1")
 
 
 class ASKScore(BaseModel):
-    skill_score: float = Field(..., description="能力(ASK-S): 1.0明確專業技術/技能實例, 0.5概括能力, 0.0未提及")
-    attitude_score: float = Field(..., description="態度(ASK-A): 1.0具體展現積極/協調態度, 0.5概括溝通態度, 0.0未提及")
-    knowledge_score: float = Field(..., description="知識(ASK-K): 1.0明確專業技術原理/理論, 0.5概括概念, 0.0未提及")
+    skill_score: float | None = Field(..., description="能力(ASK-S)，依題型不適用填 null，適用填 0、0.25、0.5、0.75 或 1")
+    attitude_score: float | None = Field(..., description="態度(ASK-A)，依題型不適用填 null，適用填 0、0.25、0.5、0.75 或 1")
+    knowledge_score: float | None = Field(..., description="知識(ASK-K)，依題型不適用填 null，適用填 0、0.25、0.5、0.75 或 1")
 
 
 class GibbsScore(BaseModel):
-    reflection_score: float = Field(..., description="反思(Gibbs): 1.0深刻反思/具體調整心態, 0.5概括心得, 0.0未提及")
-    challenge_score: float = Field(..., description="矛盾與挑戰(Consistency): 1.0具體衝突解決案例, 0.5概括處理原則, 0.0未提及")
+    reflection_score: float | None = Field(..., description="反思(Gibbs)，依題型不適用填 null，適用填 0、0.25、0.5、0.75 或 1")
+    challenge_score: float | None = Field(..., description="矛盾與挑戰(Consistency)，依題型不適用填 null，適用填 0、0.25、0.5、0.75 或 1")
 
 
 class ConsistencyIssue(BaseModel):

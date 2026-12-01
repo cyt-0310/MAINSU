@@ -1,5 +1,5 @@
 import unittest
-from parse_pdf import segment_events
+from parse_pdf import join_split_months, segment_events, title_key
 
 
 def document(briefs, narrative):
@@ -15,6 +15,27 @@ def document(briefs, narrative):
 
 class ResumeMergeTests(unittest.TestCase):
     narrative = '在高二擔任社團總務之前，我未曾使用試算表，我上網自學公式，用於管理社費及製作出席紀錄。'
+
+    def test_split_month_range_retains_event_text_and_both_sources(self):
+        data = document(['校園服務'], '高二我參與志工服務，並協助整理七、')
+        second = dict(id='u_next', page=2, type='text', text='八月的服務紀錄與活動照片。',
+                      bbox=[60, 174, 500, 194], block_ids=['b_next'])
+        data['reading_units'].append(second)
+        data['blocks'].append({'id': 'b_next'})
+        result = segment_events(data)
+        merged = result['reading_units'][-1]
+        self.assertIn('七、八月的服務紀錄', merged['text'])
+        self.assertEqual(merged['block_ids'], ['b3', 'b_next'])
+        self.assertIn('七、八月', ''.join(event['text'] for event in result['events']))
+
+    def test_month_range_is_preserved_in_heading_and_not_joined_across_pages(self):
+        self.assertEqual(title_key('七、八月志工服務'), '七八月志工服務')
+        self.assertEqual(title_key('七、志工服務'), '志工服務')
+        units = [
+            dict(page=1, type='text', text='時間為七、', bbox=[30, 20, 80, 30], block_ids=['a']),
+            dict(page=2, type='text', text='八月志工服務', bbox=[30, 34, 90, 44], block_ids=['b']),
+        ]
+        self.assertEqual(join_split_months(units), units)
 
     def test_resume_and_narrative_merge_with_all_provenance(self):
         data = segment_events(document(['高二上、下學期手語社總務'], self.narrative))

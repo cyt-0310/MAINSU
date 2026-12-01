@@ -66,7 +66,10 @@ class SummaryTests(unittest.TestCase):
         session = InterviewSession(topics(), Services(value=1), Clock())
         session.start()
         session.submit('實際回答')
-        self.assertEqual(session.snapshot()['summary']['topics'][0]['scores']['trait'], 100)
+        session.submit('學習歷程回答')
+        summary = session.snapshot()['summary']['topics']
+        self.assertIsNone(summary[0]['scores'])
+        self.assertEqual(summary[1]['scores']['trait'], 100)
 
     def test_one_dynamic_followup_round_reaches_final_summary(self):
         services = Services(value=1)
@@ -83,7 +86,7 @@ class SummaryTests(unittest.TestCase):
         summary = session.snapshot()['summary']
         self.assertEqual(summary['topics'][1]['followup_count'], 1)
         self.assertEqual(summary['topics'][1]['scores']['depth'], 100)
-        self.assertEqual(summary['assessed_topic_count'], 3)
+        self.assertEqual(summary['assessed_topic_count'], 2)
 
     def test_saved_session_command_requires_no_key_or_api(self):
         here = Path(__file__).resolve().parent

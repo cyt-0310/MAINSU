@@ -20,7 +20,8 @@ def generate_followup(
     outside_rule = (
         "可以針對回答中出現、但備審未記載的重要內容追問。"
         if allow_outside_portfolio else
-        "備審外內容的追問次數已用完，追問必須以備審中有記載的內容為依據。"
+        "本單元不啟用備審外追問。以原題與當輪資訊缺口提問，有備審時限於已提供的證據。"
+        "若此題沒有備審，僅針對原題與回答已提到的內容澄清。targets_outside_portfolio 必須回傳 false。"
     )
 
     prompt = load_prompt("followup.txt").format(
@@ -32,6 +33,7 @@ def generate_followup(
         gap_score=gap_result["scores"][field["key"]],
         pass_threshold=PASS_THRESHOLD,
         gap_details=gap_result["details"][field["detail_key"]],
+        priority_items="、".join(item["label"] for item in gap_result.get("gap_items", [])),
         framework=field["framework"],
         pdf_text=pdf_portfolio.get("full_text", "")[:PDF_PROMPT_CHARS],
         outside_rule=outside_rule,

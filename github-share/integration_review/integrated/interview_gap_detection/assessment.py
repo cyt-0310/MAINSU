@@ -20,6 +20,7 @@ def assess_answer(topic: dict, qa_history: List[Tuple[str, str]], pdf_portfolio:
         topic_event=topic["event"],
         portfolio_role=topic["portfolio_role"],
         source=topic["source"],
+        focus="、".join(topic.get("check_aspects") or []),
         qa_history=format_qa_history(qa_history),
         pdf_text=pdf_portfolio.get("full_text", "")[:PDF_PROMPT_CHARS],
     )

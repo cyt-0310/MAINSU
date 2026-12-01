@@ -206,7 +206,21 @@ export function VoiceInterview({accountId,target,free=false,mode,noPortfolio=fal
       </aside>
       <section className="voice-room-content">
         <div className="voice-room-card voice-stage"><div className="voice-room-label">面試階段 <span>{resumed?"已接續上次面試":"新面試"}</span></div><div className="voice-stage-steps">{Array.from({length:session?.topicCount??3},(_,i)=><div key={i} className={i===topicIndex?"current":i<topicIndex?"done":""}>{i+1}. {i===0?"自我介紹":free?"其他主題":"學習歷程"}</div>)}</div><p>目前：{topicLabel}{session?.topicTitle?` · ${session.topicTitle}`:""}</p></div>
-        <div className="voice-room-card voice-question"><div className="voice-room-label">第 {Math.max(1,questionNumber)} 題 · {kind==="restate"?"重述":kind==="followup"?"追問":"主問題"}<span className="voice-status">{status[phase]||phase}</span></div><h1>{session?.pending?.text||"準備面試中"}</h1>{phase==="answering"&&timeWarning&&<div className="voice-time-warning" role="status"><strong>作答時間剩餘 30 秒內</strong><span>請掌握重點，準備結束回答。</span></div>}<div className="voice-room-timer" style={{gridTemplateColumns:"1fr"}}><div><small>麥克風音量</small><meter min={0} max={100} value={level}/><small>{phase==="analyzing"?"回答已保存，AI 分析與備援期間暫停計時":phase==="retry"?"回答已保留，請重試分析":phase==="answering"?"正在作答":"等待作答"}</small></div></div></div>
+        <div className="voice-room-card voice-question">
+          <div className="voice-room-label">第 {Math.max(1,questionNumber)} 題 · {kind==="restate"?"重述":kind==="followup"?"追問":"主問題"}<span className="voice-status">{status[phase]||phase}</span></div>
+          <h1>{session?.pending?.text||"準備面試中"}</h1>
+          {session?.pending?.final&&<p role="status">這是最後一題，送出作答後會完成檢核並結束面試。</p>}
+          {phase==="answering"&&timeWarning&&<div className="voice-time-warning" role="status"><strong>作答時間剩餘 30 秒內</strong><span>請掌握重點，準備結束回答。</span></div>}
+          <div className="voice-room-timer" style={{gridTemplateColumns:"1fr"}}>
+            <div>
+              {modeNow==="voice"&&<>
+                <small>麥克風音量</small>
+                <meter min={0} max={100} value={level}/>
+              </>}
+              <small>{phase==="analyzing"?"回答已保存，AI 分析與備援期間暫停計時":phase==="retry"?"回答已保留，請重試分析":phase==="answering"?"正在作答":"等待作答"}</small>
+            </div>
+          </div>
+        </div>
         <div className={modeNow==="text"?"voice-room-card voice-live-transcript":"voice-room-card"}>
           {modeNow==="text"&&<><div className="voice-room-label">文字回答 <span>手動輸入</span></div><textarea aria-label="文字回答" placeholder="請在這裡輸入回答…" value={draft} readOnly={phase!=="answering"} onChange={e=>{latest.current=e.target.value;setDraft(e.target.value);}}/></>}
           {modeNow==="voice"&&<div className="voice-room-label">面試操作 <span>{status[phase]||phase}</span></div>}

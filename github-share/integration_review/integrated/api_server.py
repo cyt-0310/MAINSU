@@ -6,6 +6,9 @@ from web_portfolios import routes
 
 from web_interviews import routes as interview_routes
 from web_accounts import protect_workspaces, routes as account_routes
+from web_admin import routes as admin_routes
+from web_notifications import routes as notification_routes
+from web_deletions import routes as deletion_routes
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.middleware import Middleware
@@ -21,6 +24,6 @@ async def health(request):
                          "storage": "postgresql" if pg.enabled() else "local"})
 
 app = Starlette(
-    routes=routes + interview_routes + account_routes + [Route("/api/health", health)],
+    routes=routes + interview_routes + account_routes + admin_routes + notification_routes + deletion_routes + [Route("/api/health", health)],
     middleware=[Middleware(BaseHTTPMiddleware, dispatch=protect_workspaces)],
 )

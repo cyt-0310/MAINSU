@@ -188,8 +188,35 @@ def start(payload):
     session = InterviewSession(topics, None)
     session.start()
     record = {'id': str(uuid4()), 'target': target, 'mode': mode, 'noPortfolio': no_portfolio, 'portfolioIdentity': identity, 'createdAt': datetime.now(timezone.utc).isoformat(), 'answers': [], 'snapshot': session.snapshot()}
-    save_session(record)
+    user = pg.owner.get()
+    if user is None:
+        save_session(record)
+        return view(record)
+    # Each new interview costs one point; the charge and the new session commit together or not at all.
+    with pg.connect() as conn:
+        charge_interview(conn, user, record)
+        pg.save_interview(conn, user, record)
     return view(record)
+
+
+INTERVIEW_COST = 1
+
+
+def charge_interview(conn, user, record):
+    balance = conn.execute(
+        'UPDATE public.users SET point_balance=point_balance-%s WHERE id=%s AND point_balance>=%s '
+        'RETURNING point_balance', (INTERVIEW_COST, UUID(str(user)), INTERVIEW_COST),
+    ).fetchone()
+    if balance is None:
+        raise ValueError(f'點數不足，無法開始模擬面試。每場面試使用 {INTERVIEW_COST} 點，'
+                         '請到「購買方案」查看剩餘點數，或聯絡管理者。')
+    target = record['target']
+    conn.execute(
+        'INSERT INTO public.point_transactions (user_id, delta, balance_after, reason, reference_key) '
+        'VALUES (%s, %s, %s, %s, %s)',
+        (UUID(str(user)), -INTERVIEW_COST, balance['point_balance'],
+         f"模擬面試：{target['school']} {target['department']}", f"interview:{record['id']}"),
+    )
 
 def turn(key, payload):
     with LOCK:

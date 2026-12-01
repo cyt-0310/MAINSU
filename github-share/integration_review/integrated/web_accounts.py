@@ -61,23 +61,42 @@ def public_account(conn, account):
     legacy = conn.execute('SELECT 1 FROM legacy_owner WHERE account_id = ?', (account['id'],)).fetchone()
     return {'id': account['id'], 'email': account['email'], 'name': account['name'],
             'targets': json.loads(account['targets']) if account['targets'] is not None else None,
-            'legacy': bool(legacy), 'pointBalance': None}
+            'legacy': bool(legacy), 'pointBalance': None, 'isAdmin': False}
 
 
 def postgres_account(conn, account):
     return {'id': account['id'].hex, 'email': account['email'], 'name': account['display_name'],
-            'targets': pg.targets(conn, account['id']), 'legacy': False, 'pointBalance': account['point_balance']}
+            'targets': pg.targets(conn, account['id']), 'legacy': False, 'pointBalance': account['point_balance'],
+            'isAdmin': bool(account.get('is_admin'))}
 
 
 def packed_password(salt, secret_hash):
     return f'pbkdf2_sha256$600000${salt.hex()}${secret_hash.hex()}'
 
 
+# Older accounts were stored as scrypt$<salt hex>$<key hex> by a previous version whose
+# parameters were not kept, so the common hashlib.scrypt settings are tried in turn.
+LEGACY_SCRYPT_PARAMS = ((2 ** 14, 8, 1), (2 ** 15, 8, 1), (2 ** 16, 8, 1), (2 ** 17, 8, 1))
+
+
+def matches_legacy_scrypt(password, salt_hex, expected_hex):
+    expected = bytes.fromhex(expected_hex)
+    for salt in (bytes.fromhex(salt_hex), salt_hex.encode()):
+        for n, r, p in LEGACY_SCRYPT_PARAMS:
+            actual = hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p,
+                                    maxmem=256 * 1024 * 1024, dklen=len(expected))
+            if hmac.compare_digest(actual, expected):
+                return True
+    return False
+
+
 def matches_postgres_password(password, packed):
     try:
-        scheme, rounds, salt, expected = (packed or '').split('$')
-        if (scheme, rounds) == ('pbkdf2_sha256', '600000'):
-            return hmac.compare_digest(password_hash(password, bytes.fromhex(salt)), bytes.fromhex(expected))
+        parts = (packed or '').split('$')
+        if len(parts) == 4 and tuple(parts[:2]) == ('pbkdf2_sha256', '600000'):
+            return hmac.compare_digest(password_hash(password, bytes.fromhex(parts[2])), bytes.fromhex(parts[3]))
+        if len(parts) == 3 and parts[0] == 'scrypt':
+            return matches_legacy_scrypt(password, parts[1], parts[2])
     except ValueError:
         pass
     password_hash(password, bytes(16))
@@ -149,6 +168,10 @@ def authenticate_postgres(action, email, name, password, old_token):
             account = conn.execute('SELECT * FROM public.users WHERE lower(email)=%s', (email,)).fetchone()
             if not matches_postgres_password(password, account['password_hash'] if account else None):
                 raise ValueError('電子郵件或密碼不正確。')
+            if not account['password_hash'].startswith('pbkdf2_sha256$'):
+                salt = secrets.token_bytes(16)
+                conn.execute('UPDATE public.users SET password_hash=%s WHERE id=%s',
+                             (packed_password(salt, password_hash(password, salt)), account['id']))
         token = secrets.token_urlsafe(32)
         now = int(time.time())
         conn.execute('DELETE FROM public.web_login_sessions WHERE expires <= %s OR token_hash=%s',

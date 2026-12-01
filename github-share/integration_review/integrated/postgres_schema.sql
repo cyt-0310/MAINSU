@@ -3,6 +3,16 @@ BEGIN;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS point_balance integer NOT NULL DEFAULT 0
     CHECK (point_balance >= 0);
 
+-- Administrators can open the admin console (web_admin.py).
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false;
+
+-- Approved portfolio deletions per account; at most 3 (web_deletions.py DELETE_LIMIT).
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS portfolio_self_delete_count integer NOT NULL DEFAULT 0
+    CHECK (portfolio_self_delete_count BETWEEN 0 AND 3);
+
+-- Starting a new interview costs 1 point (web_interviews.charge_interview): users.point_balance decreases and
+-- point_transactions records delta -1 with reference_key 'interview:<session id>' and granted_by NULL.
+
 CREATE TABLE IF NOT EXISTS public.point_transactions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
@@ -14,6 +24,10 @@ CREATE TABLE IF NOT EXISTS public.point_transactions (
     UNIQUE (user_id, reference_key)
 );
 
+-- The administrator who made a manual adjustment.
+ALTER TABLE public.point_transactions ADD COLUMN IF NOT EXISTS granted_by uuid
+    REFERENCES public.users(id) ON DELETE SET NULL;
+
 CREATE TABLE IF NOT EXISTS public.web_login_sessions (
     token_hash text PRIMARY KEY,
     user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
@@ -22,5 +36,58 @@ CREATE TABLE IF NOT EXISTS public.web_login_sessions (
 
 CREATE INDEX IF NOT EXISTS web_login_sessions_expiry_idx
     ON public.web_login_sessions (expires);
+
+-- Bell notifications shown in the web app (web_notifications.py).
+CREATE TABLE IF NOT EXISTS public.user_notifications (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    kind text NOT NULL,             -- points / deletion_request / deletion_approved / deletion_rejected
+    title text NOT NULL,
+    body text,
+    point_transaction_id uuid UNIQUE REFERENCES public.point_transactions(id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    read_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS user_notifications_user_created
+    ON public.user_notifications (user_id, created_at DESC);
+
+-- Portfolio deletion requests from the web app (web_deletions.py); an administrator approves or rejects.
+CREATE TABLE IF NOT EXISTS public.web_portfolio_deletion_requests (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    school_key text NOT NULL CHECK (school_key ~ '^[a-f0-9]{64}$'),
+    school text NOT NULL,
+    department text NOT NULL,
+    reason text NOT NULL CHECK (length(btrim(reason)) > 0),
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    admin_note text,
+    requested_at timestamptz NOT NULL DEFAULT now(),
+    handled_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
+    handled_at timestamptz,
+    result jsonb,
+    CHECK ((status = 'pending') = (handled_at IS NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS web_portfolio_deletion_one_pending
+    ON public.web_portfolio_deletion_requests (user_id, school_key) WHERE status = 'pending';
+
+-- Each web request is mirrored into the originally designed portfolio_deletion_requests / notifications
+-- tables under the same id. Those tables only lacked a "rejected" outcome, so allow it where they exist.
+DO $$
+BEGIN
+    IF to_regclass('public.portfolio_deletion_requests') IS NOT NULL THEN
+        ALTER TABLE public.portfolio_deletion_requests
+            DROP CONSTRAINT IF EXISTS portfolio_deletion_requests_status_check,
+            ADD CONSTRAINT portfolio_deletion_requests_status_check
+                CHECK (status IN ('pending', 'processing', 'completed', 'failed', 'rejected'));
+    END IF;
+    IF to_regclass('public.notifications') IS NOT NULL THEN
+        ALTER TABLE public.notifications
+            DROP CONSTRAINT IF EXISTS notifications_type_check,
+            ADD CONSTRAINT notifications_type_check
+                CHECK (type IN ('portfolio_deletion_completed', 'portfolio_deletion_rejected'));
+    END IF;
+END $$;
 
 COMMIT;

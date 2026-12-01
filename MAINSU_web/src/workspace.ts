@@ -7,6 +7,7 @@ export type Account = {
   name: string;
   targets: ApplicationTarget[] | null;
   pointBalance: number | null;
+  isAdmin?: boolean;
 };
 
 export async function workspaceRequest<T>(path: string, method = "GET", body?: unknown, accountId?: string): Promise<T> {

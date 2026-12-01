@@ -252,6 +252,15 @@ def hydrate_portfolios(user_id, root):
             finally:
                 staged.unlink(missing_ok=True)
             portfolio_versions[target] = item['updated_at']
+    # A portfolio deleted after an approved request may still sit in this computer's cache.
+    from shutil import rmtree
+    from web_deletions import approved_and_gone
+
+    present = {row['portfolio_key'].rsplit(':', 1)[-1] for row in rows}
+    for school in approved_and_gone(user_id, present):
+        stale = root / 'portfolios' / school
+        if re.fullmatch(r'[a-f0-9]{64}', school) and stale.is_dir():
+            rmtree(stale, ignore_errors=True)
 
 
 def verify_schema():

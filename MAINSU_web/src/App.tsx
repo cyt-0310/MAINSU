@@ -951,6 +951,13 @@ function Dashboard({ go, schools, onResume }: { go: (p: Page) => void; schools: 
       <div className="section-row"><h2>快速開始</h2><span>選擇適合今天的練習方式</span></div>
       <div className="quick-grid">
         <button className="quick-card premium" onClick={()=>go("prepare")}><span className="feature-icon purple"><Icon name="spark"/></span><Badge tone="purple">個人化</Badge><h3>完整 AI 模擬面試</h3><p>依備審資料產生個人化問題，包含動態追問與分析報告。</p><span className="quick-meta"><i><Icon name="clock" size={15}/>20 分鐘基準</i><strong>開始準備 <Icon name="arrow" size={16}/></strong></span></button>
+        <section className="quick-card quick-card-planned">
+          <span className="feature-icon purple" aria-hidden="true"><Icon name="file"/></span>
+          <Badge tone="purple">付費版</Badge>
+          <h3>純題庫練習</h3>
+          <p>使用與免費版相同的題庫，不限次數、不扣點，完成後提供分數。</p>
+          <div className="quick-meta"><strong>開始練習 <Icon name="arrow" size={16}/></strong></div>
+        </section>
       </div>
       <div className="dashboard-bottom">
   <Card className="recent-interview-card"><div className="card-title"><div><h2>最近一次面試</h2><p>{recent?.completedAt?new Date(recent.completedAt).toLocaleDateString("zh-TW"):"尚無完成日期"}</p></div>{recent&&<button className="recent-link" onClick={()=>go("history")}>查看面試紀錄 <Icon name="chevron" size={15}/></button>}</div>{recent?(()=>{const marks=scores(recent as Session);const duration=recent.answers.reduce((n,a)=>n+a.duration,0);return <><div className="recent-interview-main">{!recent.id.startsWith("free-")&&<div className="recent-interview-score"><strong>{marks.total===null?"—":Math.round(marks.total)}</strong><small>總分 / 100</small></div>}<div className="recent-interview-info"><h3>{recent.target?`${recent.target.school} · ${recent.target.department}`:"免費基礎練習"}</h3><p>{recent.answers.length} 題 · {Math.floor(duration/60)} 分 {Math.round(duration%60)} 秒</p><Badge tone={marks.total===null?"gray":"purple"}>{isTextSession(recent as Session)?"文字面試":marks.total===null?"評分尚未完成":`${grade(marks.total)} 等第`}</Badge></div></div><div className="recent-interview-metrics">{[{name:"完整度",value:marks.completeness},{name:"相關度",value:marks.relevance},{name:"一致性",value:marks.consistency},{name:"口語",value:marks.oral}].filter(m=>!isTextSession(recent as Session)||m.name!=="口語").map(m=><div key={m.name}><small>{m.name}</small><strong>{m.value===null?"—":Math.round(m.value)}</strong></div>)}</div></>})():<p>完成第一場模擬面試後，報告將顯示在這裡。</p>}</Card>

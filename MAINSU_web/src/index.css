@@ -1237,6 +1237,16 @@
   background: linear-gradient(145deg, #ffffff, #fff5f9);
   border-color: #fad9e6;
 }
+.quick-card-planned:hover {
+  transform: none;
+  box-shadow: none;
+}
+.quick-card-planned .quick-meta strong {
+  margin-left: auto;
+}
+@media (max-width: 680px) {
+  .quick-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .quick-card > .badge {
   position: absolute;
   right: 20px;

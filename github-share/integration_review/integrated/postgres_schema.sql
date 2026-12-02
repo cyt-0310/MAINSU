@@ -85,22 +85,4 @@ BEGIN
 END $$;
 ALTER TABLE public.web_portfolio_deletion_requests ADD COLUMN IF NOT EXISTS submission_at text;
 
--- Administrator requests are mirrored into the originally designed portfolio_deletion_requests / notifications
--- tables under the same id. Those tables only lacked a "rejected" outcome, so allow it where they exist.
-DO $$
-BEGIN
-    IF to_regclass('public.portfolio_deletion_requests') IS NOT NULL THEN
-        ALTER TABLE public.portfolio_deletion_requests
-            DROP CONSTRAINT IF EXISTS portfolio_deletion_requests_status_check,
-            ADD CONSTRAINT portfolio_deletion_requests_status_check
-                CHECK (status IN ('pending', 'processing', 'completed', 'failed', 'rejected'));
-    END IF;
-    IF to_regclass('public.notifications') IS NOT NULL THEN
-        ALTER TABLE public.notifications
-            DROP CONSTRAINT IF EXISTS notifications_type_check,
-            ADD CONSTRAINT notifications_type_check
-                CHECK (type IN ('portfolio_deletion_completed', 'portfolio_deletion_rejected'));
-    END IF;
-END $$;
-
 COMMIT;

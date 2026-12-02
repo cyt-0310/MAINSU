@@ -87,7 +87,7 @@ UPDATE public.users SET is_admin = true WHERE email = '<電子郵件>';
 | 面試過程與報告 | `interview_sessions`、`interview_questions`、`answers`、`reports` 等 |
 | 點數異動（管理者調整、面試扣點） | `point_transactions` |
 | 通知鈴鐺 | `user_notifications` |
-| 備審刪除 | 自助刪除及管理員申請都記錄在 `web_portfolio_deletion_requests`。管理員申請與結果另外同步到 `portfolio_deletion_requests` 和 `notifications` |
+| 備審刪除 | 自助刪除及管理員申請都記錄在 `web_portfolio_deletion_requests`，網站通知記錄在 `user_notifications` |
 
 - 新增的資料表與欄位定義在 `github-share/integration_review/integrated/postgres_schema.sql`。使用同一個 Neon 時不需要另外執行；後端第一次用到時也會自動建立通知與刪除申請的資料表。
 - `MAINSU-upload/github-share/web_data/` 只是本機快取，可以整個刪掉，需要時會自動從資料庫取回。

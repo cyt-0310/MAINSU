@@ -83,10 +83,6 @@ def mark_all_read(user_id):
     ensure_schema()
     with pg.connect() as conn:
         conn.execute('UPDATE public.user_notifications SET read_at=now() WHERE user_id=%s AND read_at IS NULL', (user_id,))
-        # Keep the originally designed notifications table (deletion outcomes) in step with what the user has seen.
-        if conn.execute("SELECT to_regclass('public.notifications') AS t").fetchone()['t']:
-            conn.execute('UPDATE public.notifications SET read_at=greatest(now(), created_at) '
-                         'WHERE user_id=%s AND read_at IS NULL', (user_id,))
     return {'unread': 0}
 
 

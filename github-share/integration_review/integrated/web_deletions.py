@@ -67,94 +67,7 @@ def ensure_schema():
                 "END IF; END $$"
             )
             conn.execute('ALTER TABLE public.web_portfolio_deletion_requests ADD COLUMN IF NOT EXISTS submission_at text')
-            if mirror_enabled(conn):
-                widen_original_schema(conn)
-                backfill_mirror(conn)
         schema_ready = True
-
-
-# ---------- mirror into the originally designed tables ----------
-# public.portfolio_deletion_requests and public.notifications predate this feature. Every web request is
-# copied there under the same id, so either table can be queried. Their CHECKs only lacked a "rejected" outcome.
-
-def mirror_enabled(conn):
-    row = conn.execute("SELECT to_regclass('public.portfolio_deletion_requests') AS r, "
-                       "to_regclass('public.notifications') AS n").fetchone()
-    return bool(row['r'] and row['n'])
-
-
-def widen_original_schema(conn):
-    checks = {row['conname']: row['d'] for row in conn.execute(
-        "SELECT conname, pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE contype='c' AND conname IN "
-        "('portfolio_deletion_requests_status_check', 'notifications_type_check')").fetchall()}
-    if 'rejected' not in checks.get('portfolio_deletion_requests_status_check', ''):
-        conn.execute('ALTER TABLE public.portfolio_deletion_requests '
-                     'DROP CONSTRAINT IF EXISTS portfolio_deletion_requests_status_check, '
-                     'ADD CONSTRAINT portfolio_deletion_requests_status_check CHECK '
-                     "(status IN ('pending', 'processing', 'completed', 'failed', 'rejected'))")
-    if 'portfolio_deletion_rejected' not in checks.get('notifications_type_check', ''):
-        conn.execute('ALTER TABLE public.notifications DROP CONSTRAINT IF EXISTS notifications_type_check, '
-                     'ADD CONSTRAINT notifications_type_check CHECK '
-                     "(type IN ('portfolio_deletion_completed', 'portfolio_deletion_rejected'))")
-
-
-def ensure_application(conn, user_id, school, department):
-    conn.execute('INSERT INTO public.departments (school_name, department_name) VALUES (%s, %s) '
-                 'ON CONFLICT (school_name, department_name) DO NOTHING', (school, department))
-    conn.execute('INSERT INTO public.applications (user_id, department_id) SELECT %s, id FROM public.departments '
-                 'WHERE school_name=%s AND department_name=%s ON CONFLICT (user_id, department_id) DO NOTHING',
-                 (user_id, school, department))
-    return conn.execute(
-        'SELECT a.id FROM public.applications a JOIN public.departments d ON d.id=a.department_id '
-        'WHERE a.user_id=%s AND d.school_name=%s AND d.department_name=%s', (user_id, school, department),
-    ).fetchone()['id']
-
-
-def mirror_target(conn, user_id, key):
-    """The analysed portfolio's id when this school has one and no other request holds it, else a stable per-school id."""
-    record = manifest(conn, user_id, key)
-    fingerprint = identity(conn, user_id, key, record) if record else None
-    if fingerprint:
-        portfolio_id = pg.portfolio_key(user_id, fingerprint)
-        busy = conn.execute("SELECT 1 FROM public.portfolio_deletion_requests WHERE target_portfolio_id=%s "
-                            "AND status IN ('pending', 'processing')", (portfolio_id,)).fetchone()
-        if not busy and conn.execute('SELECT 1 FROM public.portfolios WHERE id=%s', (portfolio_id,)).fetchone():
-            return portfolio_id
-    return pg.portfolio_key(user_id, f'school:{key}')
-
-
-def mirror_created(conn, row):
-    conn.execute(
-        'INSERT INTO public.portfolio_deletion_requests '
-        '(id, user_id, application_id, target_portfolio_id, method, reason, status, requested_at) '
-        "VALUES (%s, %s, %s, %s, 'self_service', %s, 'pending', %s) ON CONFLICT (id) DO NOTHING",
-        (row['id'], row['user_id'], ensure_application(conn, row['user_id'], row['school'], row['department']),
-         mirror_target(conn, row['user_id'], row['school_key']), row['reason'], row['requested_at']),
-    )
-
-
-def mirror_handled(conn, row):
-    approved = row['status'] == 'approved'
-    conn.execute(
-        'UPDATE public.portfolio_deletion_requests SET status=%s, handled_by=%s, completed_at=%s WHERE id=%s',
-        ('completed' if approved else 'rejected', row['handled_by'], row['handled_at'] if approved else None, row['id']),
-    )
-    conn.execute(
-        'INSERT INTO public.notifications (user_id, deletion_request_id, type, created_at) VALUES (%s, %s, %s, %s) '
-        'ON CONFLICT (deletion_request_id) DO NOTHING',
-        (row['user_id'], row['id'], 'portfolio_deletion_completed' if approved else 'portfolio_deletion_rejected',
-         row['handled_at']),
-    )
-
-
-def backfill_mirror(conn):
-    for row in conn.execute(
-        'SELECT w.* FROM public.web_portfolio_deletion_requests w WHERE NOT w.self_service AND NOT EXISTS '
-        '(SELECT 1 FROM public.portfolio_deletion_requests p WHERE p.id=w.id) ORDER BY w.requested_at'
-    ).fetchall():
-        mirror_created(conn, row)
-        if row['status'] != 'pending':
-            mirror_handled(conn, row)
 
 
 def namespaced(user_id, key):
@@ -387,8 +300,6 @@ def create_request(user_id, body):
         ).fetchone()
         if row is None:
             raise FileExistsError
-        if mirror_enabled(conn):
-            mirror_created(conn, row)
         notify_admins(conn, 'deletion_request', f"{user['display_name']} 申請刪除備審資料",
                       f"{record['school']} {record['department']}｜原因：{reason}")
     return request_row(row)
@@ -522,15 +433,12 @@ def handle_request(admin_id, request_id, body):
                 conn.execute('UPDATE public.web_portfolio_deletion_requests SET result=%s WHERE id=%s',
                              (pg.jsonb({'error': message}), request_id))
                 return {'error': message}
-        handled = conn.execute(
+        conn.execute(
             'UPDATE public.web_portfolio_deletion_requests SET status=%s, admin_note=%s, handled_by=%s, '
-            'handled_at=now(), result=%s WHERE id=%s RETURNING *',
+            'handled_at=now(), result=%s WHERE id=%s',
             ('approved' if approve else 'rejected', note or None, UUID(admin_id),
              pg.jsonb(result) if result is not None else None, request_id),
-        ).fetchone()
-        if mirror_enabled(conn):
-            mirror_created(conn, row)
-            mirror_handled(conn, handled)
+        )
         target = f"{row['school']} {row['department']}"
         if approve:
             add_notice(conn, row['user_id'], 'deletion_approved', '備審資料已刪除',

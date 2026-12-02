@@ -219,16 +219,21 @@ class InterviewSession:
             if final:
                 return self._finish('最後一題作答已完成')
             return self._restate('未實質作答，且本場重述機會已用完')
-        # Placeholder attempts stay in the raw log but never enter model context.
-        self.active['qa_history'].append((self.pending['text'], answer))
-        if self.index == 0:
-            if final:
-                return self._finish('最後一題作答已完成')
-            return self._intro(topic)
+        if self.index == 0 and final:
+            return self._finish('最後一題作答已完成')
         relevance = self.services.relevance(self.pending['text'], answer)
         score = relevance['relevance_score']
         if not isinstance(score, (int, float)) or not math.isfinite(score):
             raise ValueError('Invalid relevance score')
+        relevance_status = '切題' if score >= .6 else ('可能離題' if score >= .4 else '離題')
+        if self.index == 0:
+            self._log('analysis', topic_index=self.index, relevance=relevance,
+                      relevance_scope='current_question', relevance_status=relevance_status)
+            if score < .4:
+                return self._restate('回答相關度低於 0.4，且本場重述機會已用完')
+            self.active['qa_history'].append((self.pending['text'], answer))
+            return self._intro(topic)
+        self.active['qa_history'].append((self.pending['text'], answer))
         assessment = self.services.assess(topic, self.active['qa_history'])
         validate_details(assessment['details'])
         gap = detect_gap(assessment['details'], self.active['details'],
@@ -236,7 +241,7 @@ class InterviewSession:
                          self.total_questions, self.elapsed(), self.topic_elapsed())
         self.active['details'] = gap['details']
         self._log('analysis', topic_index=self.index, relevance=relevance, relevance_scope='current_question',
-                  relevance_status='切題' if score >= .6 else ('可能離題' if score >= .4 else '離題'),
+                  relevance_status=relevance_status,
                   assessment=assessment, gap=gap)
         # Overall/time limits precede relevance and completeness decisions.
         if final or gap['decision'] == 'end_interview':

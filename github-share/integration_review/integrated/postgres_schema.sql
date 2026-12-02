@@ -1,6 +1,10 @@
 BEGIN;
 SELECT pg_advisory_xact_lock(hashtextextended('mainsu:deletion-schema', 0));
 
+-- Account plan is independent of remaining interview points.
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS plan_tier text NOT NULL DEFAULT 'free'
+    CONSTRAINT users_plan_tier_check CHECK (plan_tier IN ('free', 'paid'));
+
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS point_balance integer NOT NULL DEFAULT 0
     CHECK (point_balance >= 0);
 

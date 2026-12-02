@@ -42,13 +42,30 @@ class AnswerContentTests(unittest.TestCase):
         self.assertFalse(any(row['kind'] == 'analysis' for row in session.log))
         self.assertEqual(session.log[-2]['relevance_computed'], False)
         session.submit('我主動協調團員並整理排練時間')
-        services.relevance.assert_not_called()
+        services.relevance.assert_called_once_with('問題0', '我主動協調團員並整理排練時間')
         services.assess.assert_not_called()
         services.intro_followup.assert_called_once()
         history = services.intro_followup.call_args.args[1]
         self.assertNotIn('測試回答範例', history[0][1])
         self.assertEqual(len(history), 1)
         self.assertEqual(len([e for e in session.log if e['kind'] == 'answer']), 2)
+
+    def test_intro_checks_relevance_before_generating_followup(self):
+        clock = Clock()
+        services = Mock(wraps=Services(scores=(0, .4), outside=True))
+        session = InterviewSession(topics(), services, clock)
+        session.start()
+        clock.advance(71)
+
+        event = session.submit('1')
+        self.assertEqual((event['question_kind'], event['text']), ('restate', '問題0'))
+        self.assertEqual(session.total_questions, 1)
+        services.relevance.assert_called_once_with('問題0', '1')
+        services.intro_followup.assert_not_called()
+
+        answer = '我曾主動帶領團隊'
+        self.assertEqual(session.submit(answer)['question_kind'], 'followup')
+        services.intro_followup.assert_called_once_with(topics()[0], [('問題0', answer)])
 
     def test_second_placeholder_switches_with_shared_restate_limit(self):
         session, services, clock = self.make()

@@ -61,13 +61,13 @@ def public_account(conn, account):
     legacy = conn.execute('SELECT 1 FROM legacy_owner WHERE account_id = ?', (account['id'],)).fetchone()
     return {'id': account['id'], 'email': account['email'], 'name': account['name'],
             'targets': json.loads(account['targets']) if account['targets'] is not None else None,
-            'legacy': bool(legacy), 'pointBalance': None, 'isAdmin': False}
+            'legacy': bool(legacy), 'pointBalance': None, 'isAdmin': False, 'planTier': 'free'}
 
 
 def postgres_account(conn, account):
     return {'id': account['id'].hex, 'email': account['email'], 'name': account['display_name'],
             'targets': pg.targets(conn, account['id']), 'legacy': False, 'pointBalance': account['point_balance'],
-            'isAdmin': bool(account.get('is_admin'))}
+            'isAdmin': bool(account.get('is_admin')), 'planTier': account.get('plan_tier', 'free')}
 
 
 def packed_password(salt, secret_hash):
@@ -287,6 +287,8 @@ async def protect_workspaces(request, call_next):
     expected = request.headers.get('x-mainsu-account')
     if expected and expected != account['id']:
         return response({'error': '登入帳號已變更，請重新整理。'}, 409)
+    if request.method == 'POST' and path.rstrip('/') == '/api/portfolios' and account.get('planTier') != 'paid':
+        return response({'error': '上傳備審資料為付費版功能。'}, 403)
     private_root = DATA / ('postgres_cache' if pg.enabled() else 'workspaces') / account['id']
     request.state.workspace = private_root
     marker = workspace.set(DATA if account['legacy'] else private_root)

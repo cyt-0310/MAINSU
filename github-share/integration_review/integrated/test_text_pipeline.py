@@ -97,14 +97,14 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(any('本場重述機會已用完' in e.get('reason', '') for e in s.log))
 
     def test_exact_point_four_allows_followup(self):
-        s, _ = self.make(Services([.4]))
+        s, _ = self.make(Services([.7, .4]))
         s.submit('自介')
         event = s.submit('學習歷程回答')
         self.assertEqual(event['question_kind'], 'followup')
         self.assertEqual(s.total_questions, 3)
 
     def test_recovered_restatement_can_followup(self):
-        s, _ = self.make(Services([.1, .6]))
+        s, _ = self.make(Services([.7, .1, .6]))
         s.submit('自介')
         self.assertEqual(s.submit('第一個回答')['question_kind'], 'restate')
         self.assertEqual(s.submit('補充回答')['question_kind'], 'followup')
@@ -120,7 +120,7 @@ class SessionTests(unittest.TestCase):
         self.assertIsNone(s.active['details'])
         self.assertEqual(s.active['qa_history'], [])
         self.assertEqual(services.histories, [])
-        self.assertEqual(services.questions, [])
+        self.assertEqual(services.questions, ['問題0', '可以說明這段新經歷嗎？'])
 
     def test_intro_without_outside_moves_on(self):
         s, _ = self.make(Services())
@@ -133,8 +133,8 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(s.submit('主問回答')['question_kind'], 'followup')
         self.assertEqual(s.submit('追問一回答')['question_kind'], 'followup')
         self.assertEqual(s.submit('追問二回答')['topic_index'], 2)
-        self.assertEqual(services.questions, ['問題1', '請具體說明你的行動？', '請具體說明你的行動？'])
-        self.assertEqual(services.relevance_answers, [answer for _, answer in services.histories[-1]])
+        self.assertEqual(services.questions, ['問題0', '問題1', '請具體說明你的行動？', '請具體說明你的行動？'])
+        self.assertEqual(services.relevance_answers, ['自介', *[answer for _, answer in services.histories[-1]]])
 
     def timed_general(self):
         services = TimedServices()
@@ -171,7 +171,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(resumed.remaining_answer_seconds(), 120)
         clock.advance(100)
         self.assertEqual(resumed.submit('補最後一題')['kind'], 'finished')
-        self.assertEqual(sum(row['kind'] == 'analysis' for row in resumed.log), 2)
+        self.assertEqual(sum(row['kind'] == 'analysis' and 'assessment' in row for row in resumed.log), 2)
 
     def test_new_main_question_is_blocked_below_sixty_seconds(self):
         s, clock = self.make(Services(value=1))

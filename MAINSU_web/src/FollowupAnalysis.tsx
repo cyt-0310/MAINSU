@@ -8,9 +8,9 @@ const detailLabels: Record<string, string> = {
   skill_score:'能力', attitude_score:'態度', knowledge_score:'知識', reflection_score:'反思', challenge_score:'挑戰',
 };
 const gapPractice = {
-  trait: { label: 'ASK · 個人特質', action: '舉一個例子，說明你用了哪項能力或知識，或怎麼用行動展現你的態度。' },
-  depth: { label: 'Gibbs · 判斷與反思', action: '說明你當時為什麼這樣判斷，再說如果重來，你會調整什麼。' },
-  exp: { label: 'STAR · 經驗內容', action: '先說清楚你負責什麼，再補一句你親自做了什麼，以及後來的結果。' },
+  trait: { label: 'ASK · 個人特質', action: '舉一個例子，說明你用了哪項能力或知識，或怎麼用行動展現你的態度。', focus: '用行動證明你的能力', example: '我用＿＿能力處理＿＿，具體做法是＿＿。' },
+  depth: { label: 'Gibbs · 判斷與反思', action: '說明你當時為什麼這樣判斷，再說如果重來，你會調整什麼。', focus: '講清楚判斷理由和反思', example: '我選擇＿＿，因為＿＿。如果重來，我會＿＿。' },
+  exp: { label: 'STAR · 經驗內容', action: '先說清楚你負責什麼，再補一句你親自做了什麼，以及後來的結果。', focus: '說出你的貢獻和成果', example: '我負責＿＿，實際做了＿＿，最後達成＿＿。' },
 } as const;
 type Turn = {a: Answer; number: number};
 type QuestionReview = NonNullable<Session['reportReview']>['questions'][number];
@@ -21,21 +21,16 @@ function practiceForGap(key: string | null | undefined) {
     : undefined;
 }
 
-function nextPractice(turns: Turn[], reviews: Map<number, QuestionReview>, threshold: number) {
+function remainingGaps(turns: Turn[], threshold: number) {
   const latest = turns.filter(({a}) => a.gaps != null || dimensions.some(d => value(a,d.key) !== null)).at(-1);
-  const gaps = latest?.a.gaps ?? dimensions.filter(d => {
+  return latest?.a.gaps ?? dimensions.filter(d => {
     const score = value(latest?.a,d.key);
     return score !== null && score < threshold;
   }).map(d => d.key);
-  const turn = latest ?? turns.at(-1);
-  const advice = turn ? reportText(reviews.get(turn.number)?.advice ?? '') : '';
-  const targetGap = latest?.a.targetGap;
-  const priority = targetGap && gaps.includes(targetGap) ? targetGap : gaps[0];
-  return advice || practiceForGap(priority)?.action || generalPractice(turn?.a);
 }
 
-function generalPractice(a?: Answer) {
-  return a?.timedOut
+function generalPractice(timedOut?: boolean) {
+  return timedOut
     ? '先用一句話直接回答題目，再補一個例子，避免超時。'
     : '先用一句話直接回答題目，再補一項與題目相關的細節。';
 }
@@ -76,17 +71,40 @@ export function FollowupAnalysis({session}:{session:Session}){
   const assessed=compared.length>0;
   const grouped=new Set(groups.flatMap(g=>g.turns.map(t=>t.number)));
   const ungrouped=session.answers.map((a,i)=>({a,number:i+1})).filter(t=>!grouped.has(t.number));
-  return <section className="card followup-analysis">
+  const answeredGroups = groups.filter(group => group.turns.length > 0);
+  const gapsByTopic = answeredGroups.map(group => ({
+    title: group.topic.title,
+    gaps: remainingGaps(group.turns, threshold),
+  }));
+  const priorities = (Object.keys(gapPractice) as (keyof typeof gapPractice)[])
+    .map(key => ({ ...gapPractice[key], topics: gapsByTopic.filter(topic => topic.gaps.includes(key)) }))
+    .filter(item => item.topics.length > 0)
+    .sort((a, b) => b.topics.length - a.topics.length);
+  const timedOut = session.answers.some(answer => answer.timedOut);
+  return <>
+    {session.answers.length > 0 && <section className="card followup-analysis" aria-labelledby="followup-review-summary">
+      <div className="card-title"><h2 id="followup-review-summary">下次面試練習重點</h2></div>
+      <ul className="interview-practice-list">
+        {priorities.map((item, index) => <li key={item.label}>
+          <h3>{item.focus}{index === 0 && <span>優先練習</span>}</h3>
+          <p>{item.action}</p>
+          <p className="interview-practice-example">{item.example}</p>
+          <small>可用來重練：{item.topics.map(topic => topic.title).join('、')}</small>
+        </li>)}
+        {(timedOut || priorities.length === 0) && <li>
+          <h3>{timedOut ? '先講結論，避免超時' : '先講重點，再補具體例子'}</h3>
+          <p>{generalPractice(timedOut)}</p>
+          <p className="interview-practice-example">我的答案是＿＿。例如有一次，我＿＿，結果＿＿。</p>
+        </li>}
+      </ul>
+    </section>}
+    <section className="card followup-analysis">
     <div className="followup-feature-head"><div><span className="followup-feature-label">MAINSU · 動態追問</span><h2>動態追問與作答分析</h2><p>從主問題辨識資訊缺口，透過針對性追問補足回答。</p></div><span className="followup-feature-icon" aria-hidden="true">↗</span></div>
     <div className="followup-kpis">{[{label:'主問題',v:mainCount+' 題'},{label:'動態追問',v:followupCount+' 題'},{label:'已補足缺口',v:assessed?closed+' 項':'—'},{label:'平均完整度變化',v:gain===null?'—':delta(gain)+' 分'}].map(k=><div key={k.label}><span>{k.label}</span><strong>{k.v}</strong></div>)}</div>
     {assessed&&<p className="followup-explanation">比較有完整前後評估的 {compared.length} 個主題；由低於 {threshold} 分提升至達標的面向計為已補足缺口。</p>}
-    <div className="followup-topic-list">{groups.filter(g=>g.turns.length).map(g=><details className="followup-topic" key={g.index}>
+    <div className="followup-topic-list">{answeredGroups.map(g=><details className="followup-topic" key={g.index}>
       <summary><span className="followup-topic-number">{g.index+1}</span><span className="followup-topic-title"><strong>{g.topic.title}</strong><small>{g.followups.length?`${g.followups.length} 次追問`:'無追問'} · {time(g.topic.answer_seconds??g.turns.reduce((n,t)=>n+t.a.duration,0))} · {g.topic.relevance_status??'未評估'}</small></span><span className="followup-topic-gain">{g.gain!==null?`${delta(g.gain)} 分`:g.followups.length?'—':''}</span><span className="followup-arrow" aria-hidden="true">⌄</span></summary>
       <div className="followup-topic-body">
-        <div className="followup-next-practice">
-          <h3>下次先補</h3>
-          <p>{g.closed.length > 0 && <span>{g.closed.map(d => d.name).join('、')}已達標。 </span>}{nextPractice(g.turns, reviews, threshold)}</p>
-        </div>
         {g.followups.length>0&&<div className="followup-compare"><div className="followup-compare-title"><h3>追問前後完整度</h3><div><span className="followup-dot before"/> 追問前 <span className="followup-dot after"/> 追問後</div></div>{g.comparison.map(d=><div className="followup-dimension" key={d.key}><strong>{d.name}</strong><div className="followup-bar-pair">{([{v:d.before,cls:'before'},{v:d.after,cls:'after'}]).map(x=><div className="followup-bar-row" key={x.cls}><div className="followup-track">{x.v!==null&&<i className={x.cls} style={{width:`${x.v}%`}}/>}</div><span>{fmt(x.v)}</span></div>)}</div><span className="followup-change">{d.before!==null&&d.after!==null?delta(d.after-d.before):'—'}</span></div>)}</div>}
         <h3>逐題作答與追問</h3>
         <div className="followup-turns">{g.turns.map(({a,number},i)=><AnswerTurn key={number} a={a} number={number} result={reviews.get(number)} previous={lastAssessed(g.turns.slice(0,i))} threshold={threshold}/>)}</div>
@@ -94,7 +112,8 @@ export function FollowupAnalysis({session}:{session:Session}){
       </div>
     </details>)}</div>
     {ungrouped.length>0&&<div className="followup-topic-body"><h3>其他作答紀錄</h3><div className="followup-turns">{ungrouped.map(({a,number})=><AnswerTurn key={number} a={a} number={number} result={reviews.get(number)} threshold={threshold}/>)}</div></div>}
-  </section>;
+    </section>
+  </>;
 }
 
 function AnswerTurn({a,number,result,previous,threshold}:{a:Answer;number:number;result?:QuestionReview;previous?:Answer;threshold:number}){
@@ -128,7 +147,7 @@ function AnswerTurn({a,number,result,previous,threshold}:{a:Answer;number:number
           <p>{practice.action}</p>
         </div>}
         {advice && advice !== practice?.action && <p>{advice}</p>}
-        {!practice && !advice && <p>{generalPractice(a)}</p>}
+        {!practice && !advice && <p>{generalPractice(a.timedOut)}</p>}
       </div>
     </div>
   </details>;

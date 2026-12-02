@@ -2,12 +2,26 @@ import { useState, type ReactNode } from "react";
 
 type Target = "dashboard" | "profile" | "upload" | "prepare" | "history" | "plans" | "settings" | "admin";
 
-type Section = { id: string; title: string; summary: string; go?: [Target, string]; body: ReactNode; adminOnly?: boolean };
+type Section = { id: string; title: string; summary: string; go?: [Target, string]; body: ReactNode; audience?: "free" | "paid" | "admin" };
 
 const sections: Section[] = [
   {
+    id: "free",
+    title: "免費版總覽",
+    summary: "在總覽查看常見題庫狀態與付費版功能。",
+    audience: "free",
+    go: ["dashboard", "前往總覽"],
+    body: (
+      <ul>
+        <li>「常見題庫練習」卡片會顯示可練習狀態。當畫面顯示「目前沒有可練習的題目」時，無法開始練習。</li>
+        <li>上傳備審、依備審出題的個人化面試與評分報告屬於付費版功能，可到「購買方案」查看。</li>
+      </ul>
+    ),
+  },
+  {
     id: "start",
     title: "快速開始",
+    audience: "paid",
     summary: "第一次使用，照這 4 步就能完成一場個人化模擬面試。",
     body: (
       <ol className="guide-steps">
@@ -26,7 +40,7 @@ const sections: Section[] = [
     body: (
       <ul>
         <li>從清單搜尋並選擇學校與科系，最多可儲存 <b>6 組</b>。</li>
-        <li>總覽頁會顯示目前的申請目標，可隨時切換。</li>
+        <li>可在「申請校系」管理已儲存的校系。</li>
         <li>校系資料會同步到你的帳號，換電腦登入也看得到。</li>
       </ul>
     ),
@@ -34,6 +48,7 @@ const sections: Section[] = [
   {
     id: "portfolio",
     title: "備審資料",
+    audience: "paid",
     summary: "上傳備審 PDF，系統會讀取內容並產生與你經歷相關的面試題目。",
     go: ["upload", "前往備審資料"],
     body: (
@@ -66,6 +81,7 @@ const sections: Section[] = [
   {
     id: "interview",
     title: "模擬面試",
+    audience: "paid",
     summary: "選擇校系與作答方式，系統會依你的回答即時追問。",
     go: ["prepare", "前往面試準備"],
     body: (
@@ -75,11 +91,10 @@ const sections: Section[] = [
           <div><strong>語音面試</strong><p>用說的回答，提供整體評估與口語分析（語速、贅字、停頓）。開始前須完成麥克風測試。</p></div>
           <div><strong>文字面試</strong><p>用打字回答。依完整度、相關度與適用的備審一致性計算總分及等第。</p></div>
         </div>
-        <h4>語音設備與攝影機</h4>
+        <h4>麥克風測試與攝影機預覽</h4>
         <ul>
           <li>按「測試麥克風」並說一句話，看到辨識結果後即可完成測試。</li>
-          <li>攝影機預設關閉。在「面部行為分析」選擇啟用並勾選同意後，可檢查攝影機、位置和光線。攝影機畫面只在本機顯示，影像不會上傳或保存。</li>
-          <li>若無法開啟攝影機，可略過並照常語音作答。目前可檢查攝影機畫面，面部行為偵測尚未開放。</li>
+          <li>語音面試時可在「我的攝影機」開啟本機預覽。攝影機可保持關閉，仍可照常作答。</li>
         </ul>
         <h4>面試流程</h4>
         <ul>
@@ -100,29 +115,40 @@ const sections: Section[] = [
   {
     id: "report",
     title: "面試報告與紀錄",
-    summary: "每場面試結束後都會產生分析報告，可在「面試紀錄」回顧。",
+    audience: "paid",
+    summary: "完成個人化面試後，可在「面試紀錄」回顧分析報告。",
     go: ["history", "前往面試紀錄"],
     body: (
       <ul>
         <li>報告包含總分與等第（A～E）、各項指標分數、逐題回答與改善建議。</li>
         <li>語音版基礎權重為完整度 45%、相關度 25%、一致性 20%、口語表達 10%。文字版依前三項按比例計分。缺少適用分數時，其餘指標按比例重算。</li>
         <li>展開「動態追問與作答分析」，可查看追問原因、完整度細項、主要與輔助缺口，以及下次重答的建議。</li>
+        <li>「下次面試練習重點」會整理優先練習的項目，並附上可套用的作答句型。</li>
         <li>完整度細項以 0、0.25、0.5、0.75、1 計分。不適用細項排除於平均與缺口排序。</li>
         <li>「整場備審一致性」從 100 分起算，依已確認的差異扣分。待核對項目不扣分，缺少可比對資料時顯示「不適用」。</li>
         <li>面試結束後 AI 需要一點時間逐題評分，完成前總分會顯示「—」；若評分失敗，可按「重試評分」。</li>
-        <li>「歷史成長趨勢」可以比較同一作答方式的歷次分數。</li>
+        <li>「歷史成長趨勢」會顯示單場的各項得分，有多場紀錄時可比較同一作答方式的分數變化。</li>
         <li>練習評分僅供參考。</li>
       </ul>
     ),
   },
   {
+    id: "history",
+    title: "面試紀錄",
+    audience: "free",
+    summary: "在「面試紀錄」查看帳號已保存的作答紀錄。",
+    go: ["history", "前往面試紀錄"],
+    body: <p>從清單選擇一場練習，即可查看當時的題目與回答。</p>,
+  },
+  {
     id: "points",
     title: "點數與方案",
+    audience: "paid",
     summary: "在「購買方案」查看目前方案與剩餘點數。",
     go: ["plans", "前往購買方案"],
     body: (
       <ul>
-        <li>每<b>開始一場新的個人化模擬面試</b>會自動扣 <b>1 點</b>。</li>
+        <li>付費版每<b>開始一場新的個人化模擬面試</b>會自動扣 <b>1 點</b>。</li>
         <li>接續之前中斷、尚未完成的面試<b>不會再扣點</b>。</li>
         <li>點數不足時無法開始新的模擬面試；面試準備頁會顯示本場是否扣點與剩餘點數。</li>
         <li>管理者為你加點或扣點時，通知鈴鐺會顯示調整的點數與原因。</li>
@@ -159,7 +185,7 @@ const sections: Section[] = [
     title: "管理者功能",
     summary: "只有管理者看得到這一段與「管理後台」。",
     go: ["admin", "前往管理後台"],
-    adminOnly: true,
+    audience: "admin",
     body: (
       <ul>
         <li><b>使用者</b>：點選使用者的「管理」，可查看他的資料、每場面試的逐題回答與完整報告（唯讀）。</li>
@@ -170,22 +196,38 @@ const sections: Section[] = [
       </ul>
     ),
   },
+  {
+    id: "planned",
+    title: "規劃中的功能",
+    summary: "這些功能的操作方式會在開放後補上。",
+    body: (
+      <ul>
+        <li><b>常見題庫練習：</b>依你選擇的校系，從免費版與付費版共用的題庫出題。免費版每天 3 次，付費版不限次數、不扣點，完成後提供分數。</li>
+        <li><b>面部行為分析：</b>規劃用於語音面試。目前攝影機可在面試中開啟本機預覽。</li>
+        <li><b>電子郵件重設密碼：</b>規劃透過註冊信箱重設密碼。目前忘記密碼可聯絡管理者。</li>
+      </ul>
+    ),
+  },
 ];
 
-const faqs: [string, ReactNode][] = [
+const paidFaqs: [string, string][] = [
   ["上傳 PDF 時出現「無法開啟」？", "請確認檔案是 PDF、沒有加密或損毀，且大小在 5 MB 以內。掃描檔請確認文字清晰可辨識。"],
-  ["備審一直顯示分析中？", "一份 PDF 可能需要數分鐘。如果超過 15 分鐘仍沒有進度，系統會顯示「待重試」，按「重新分析原檔」即可。"],
+  ["備審一直顯示分析中？", "PDF 可能需要數分鐘處理。若狀態變成「待重試」，可按「重新分析原檔」。"],
   ["上傳錯檔案或想更新備審？", "每個帳號可自助刪除 3 次，各校系共用。用完後可填寫原因向管理員申請，刪除成功後就能重新上傳。"],
   ["語音面試麥克風沒有反應？", "請確認瀏覽器已允許麥克風權限，並在面試準備頁按「測試麥克風」說一句話。建議使用電腦版 Chrome 或 Edge。"],
-  ["攝影機無法開啟，還能面試嗎？", "可以。選擇略過面部分析並完成麥克風測試，就能照常語音面試。"],
   ["面試中斷了怎麼辦？", "作答紀錄會自動保存。回到總覽頁，就能從「繼續面試」接著作答。"],
   ["為什麼「開始模擬面試」按鈕按不了？", "請確認已選擇校系與作答方式（語音面試須通過麥克風測試）、備審已分析完成，且剩餘點數至少 1 點。點數不足時請到「購買方案」查看，或聯絡管理者。"],
-  ["忘記密碼怎麼辦？", "在登入頁點選「忘記密碼」，輸入註冊時的電子郵件，依信中的指示重設密碼。（此功能即將開放，開放前請聯絡管理者協助。）"],
   ["為什麼報告沒有總分？", "語音與文字面試都會在 AI 逐題評分完成後計算總分。評分失敗時可按「重試評分」。"],
 ];
 
-export function UserGuide({ isAdmin, onNavigate }: { isAdmin: boolean; onNavigate: (page: Target) => void }) {
-  const shown = sections.filter(s => isAdmin || !s.adminOnly);
+const freeFaqs: [string, string][] = [
+  ["免費版可以上傳備審嗎？", "上傳備審資料為付費版功能。可到「購買方案」查看方案內容。"],
+  ["為什麼不能開始題庫練習？", "當總覽顯示「目前沒有可練習的題目」時，「開始練習」按鈕會停用。"],
+];
+
+export function UserGuide({ isAdmin, isPaid, onNavigate }: { isAdmin: boolean; isPaid: boolean; onNavigate: (page: Target) => void }) {
+  const shown = sections.filter(s => !s.audience || (s.audience === "admin" ? isAdmin : (s.audience === "paid") === isPaid));
+  const faqs = isPaid ? paidFaqs : freeFaqs;
   const [open, setOpen] = useState<string | null>(null);
   const jump = (id: string) => document.getElementById(`guide-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
@@ -198,7 +240,7 @@ export function UserGuide({ isAdmin, onNavigate }: { isAdmin: boolean; onNavigat
       </nav>
       <div className="guide-body">
         {shown.map((s, i) => (
-          <section key={s.id} id={`guide-${s.id}`} className={`card guide-section ${s.adminOnly ? "admin" : ""}`}>
+          <section key={s.id} id={`guide-${s.id}`} className={`card guide-section ${s.audience === "admin" ? "admin" : ""}`}>
             <header>
               <span className="guide-number">{i + 1}</span>
               <div><h2>{s.title}</h2><p>{s.summary}</p></div>

@@ -29,7 +29,7 @@ def build_summary(snapshot):
         rows.append({
             'topic_index': index, 'event_id': topic.get('event_id'),
             'title': topic.get('event', topic.get('type', str(index + 1))),
-            'status': 'assessed' if analyses else ('not_assessed' if questions else 'not_started'),
+            'status': 'assessed' if 'assessment' in last else ('not_assessed' if questions else 'not_started'),
             'scores': scores,
             'is_all_passed': all(v >= PASS_THRESHOLD for v in scores.values() if v is not None) if scores else None,
             'details': gap.get('details'), 'reasoning': assessment.get('reasoning'),

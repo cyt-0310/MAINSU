@@ -3,13 +3,6 @@ import { workspaceRequest } from "./workspace";
 import { scores, grade, isTextSession } from "./reportScores";
 import type { Session } from "./VoiceInterview";
 
-// Lets the notification bell open a specific admin tab, whether or not the admin page is already showing.
-let requestedTab: "users" | "deletions" | undefined;
-export function openAdminTab(tab: "users" | "deletions") {
-  requestedTab = tab;
-  window.dispatchEvent(new CustomEvent("mainsu-admin-tab", { detail: tab }));
-}
-
 type RenderReport = (session: Session, owner: string, onBack: () => void) => ReactNode;
 
 type AdminUser = {
@@ -19,6 +12,8 @@ type AdminUser = {
   createdAt: string | null;
   pointBalance: number;
   isAdmin: boolean;
+  planTier: "free" | "paid";
+  topupRequestedAt: string | null;
   canLogin: boolean;
   interviews: number;
   completedInterviews: number;
@@ -34,7 +29,9 @@ const date = (value: string | null | undefined) =>
 const clock = (seconds: number) =>
   `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-export function AdminPanel({ accountId, renderReport }: { accountId: string; renderReport: RenderReport }) {
+export type AdminTab = "users" | "deletions";
+
+export function AdminPanel({ accountId, tab, renderReport }: { accountId: string; tab: AdminTab; renderReport: RenderReport }) {
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<string>();
@@ -52,37 +49,12 @@ export function AdminPanel({ accountId, renderReport }: { accountId: string; ren
 
   const current = users?.find(u => u.id === selected);
   const top = () => window.scrollTo({ top: 0 });
-  const [tab, setTab] = useState<"users" | "deletions">(() => { const t = requestedTab ?? "users"; requestedTab = undefined; return t; });
-  const [pendingCount, setPendingCount] = useState(0);
-  const [deletionsVersion, setDeletionsVersion] = useState(0);
-  useEffect(() => {
-    const open = (event: Event) => {
-      requestedTab = undefined;
-      setTab((event as CustomEvent<"users" | "deletions">).detail);
-      setSelected(undefined);
-      setReport(undefined);
-      setDeletionsVersion(v => v + 1);
-      top();
-    };
-    window.addEventListener("mainsu-admin-tab", open);
-    return () => window.removeEventListener("mainsu-admin-tab", open);
-  }, []);
 
+  if (tab === "deletions") return <DeletionRequests accountId={accountId} onHandled={load} />;
   return (
     <>
       {report && renderReport(report.session, report.owner, () => { setReport(undefined); top(); })}
       <div hidden={!!report}>
-        {!current && (
-          <div className="admin-tabs" role="tablist">
-            <button role="tab" aria-selected={tab === "users"} className={tab === "users" ? "active" : ""} onClick={() => setTab("users")}>使用者</button>
-            <button role="tab" aria-selected={tab === "deletions"} className={tab === "deletions" ? "active" : ""} onClick={() => setTab("deletions")}>
-              備審刪除申請{pendingCount > 0 && <span className="admin-tab-count">{pendingCount}</span>}
-            </button>
-          </div>
-        )}
-        <div hidden={!!current || tab !== "deletions"}>
-          <DeletionRequests key={deletionsVersion} accountId={accountId} onPendingCount={setPendingCount} onHandled={load} />
-        </div>
         {current ? (
           <UserPage
             key={current.id}
@@ -93,9 +65,9 @@ export function AdminPanel({ accountId, renderReport }: { accountId: string; ren
             onChanged={load}
             onOpenReport={session => { setReport({ session, owner: current.name }); top(); }}
           />
-        ) : tab === "users" ? (
+        ) : (
           <UserList users={users} error={error} onReload={load} onSelect={id => { setSelected(id); top(); }} />
-        ) : null}
+        )}
       </div>
     </>
   );
@@ -112,9 +84,7 @@ type DeletionRequest = {
 const statusText = { pending: "待審核", approved: "已同意刪除", rejected: "未同意" } as const;
 const statusTone = { pending: "amber", approved: "green", rejected: "gray" } as const;
 
-function DeletionRequests({ accountId, onPendingCount, onHandled }: {
-  accountId: string; onPendingCount: (n: number) => void; onHandled: () => Promise<void>;
-}) {
+function DeletionRequests({ accountId, onHandled }: { accountId: string; onHandled: () => Promise<void> }) {
   const [items, setItems] = useState<DeletionRequest[] | null>(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<"pending" | "all">("pending");
@@ -123,7 +93,6 @@ function DeletionRequests({ accountId, onPendingCount, onHandled }: {
     try {
       const data = await workspaceRequest<{ requests: DeletionRequest[] }>("/api/admin/deletions", "GET", undefined, accountId);
       setItems(data.requests);
-      onPendingCount(data.requests.filter(r => r.status === "pending").length);
       setError("");
     } catch (e) {
       setError((e as Error).message);
@@ -142,6 +111,7 @@ function DeletionRequests({ accountId, onPendingCount, onHandled }: {
         </select>
         <button className="btn btn-secondary" onClick={() => void load()}>重新整理</button>
       </div>
+      <p className="admin-muted">使用者用完 3 次自助刪除後送出的申請會出現在這裡。要直接刪除某位使用者的備審，請到「使用者與點數」選擇該使用者。</p>
       {error && <p role="alert" className="admin-error">{error}</p>}
       {!items ? <p className="admin-muted">載入中……</p> : !shown.length ? (
         <p className="admin-muted">{filter === "pending" ? "目前沒有待審核的刪除申請。" : "還沒有任何刪除申請。"}</p>
@@ -223,7 +193,8 @@ function UserList({ users, error, onReload, onSelect }: {
     ["使用者", users.length],
     ["管理者", users.filter(u => u.isAdmin).length],
     ["面試場次", users.reduce((n, u) => n + u.interviews, 0)],
-    ["流通點數", users.reduce((n, u) => n + u.pointBalance, 0)],
+    ["付費版", users.filter(u => !u.isAdmin && u.planTier === "paid").length],
+    ["申請續點", users.filter(u => u.topupRequestedAt).length],
   ];
 
   return (
@@ -241,14 +212,18 @@ function UserList({ users, error, onReload, onSelect }: {
         <div className="admin-table-wrap">
           <table className="admin-table">
             <thead>
-              <tr><th>姓名</th><th>電子郵件</th><th>點數</th><th>面試（完成）</th><th>最近面試</th><th>身分</th><th></th></tr>
+              <tr><th>姓名</th><th>電子郵件</th><th>點數</th><th>方案</th><th>面試（完成）</th><th>最近面試</th><th>身分</th><th></th></tr>
             </thead>
             <tbody>
               {shown.map(u => (
                 <tr key={u.id} className="clickable" onClick={() => onSelect(u.id)}>
                   <td><strong>{u.name}</strong></td>
                   <td>{u.email ?? <em>（無）</em>}</td>
-                  <td>{u.pointBalance}</td>
+                  <td>{u.isAdmin ? "—" : u.pointBalance}</td>
+                  <td>
+                    {u.isAdmin ? "—" : u.planTier === "paid" ? <span className="badge badge-purple">付費版</span> : <span className="badge badge-gray">免費版</span>}
+                    {u.topupRequestedAt && <span className="badge badge-amber">申請續點</span>}
+                  </td>
                   <td>{u.interviews}（{u.completedInterviews}）</td>
                   <td>{date(u.lastInterview)}</td>
                   <td>
@@ -258,7 +233,7 @@ function UserList({ users, error, onReload, onSelect }: {
                   <td><button className="btn btn-secondary admin-manage" onClick={e => { e.stopPropagation(); onSelect(u.id); }}>管理</button></td>
                 </tr>
               ))}
-              {!shown.length && <tr><td colSpan={7}>找不到符合的使用者。</td></tr>}
+              {!shown.length && <tr><td colSpan={8}>找不到符合的使用者。</td></tr>}
             </tbody>
           </table>
         </div>
@@ -308,8 +283,12 @@ function UserPage({ user, self, accountId, onBack, onChanged, onOpenReport }: {
         </button>
       </div>
       <div className="admin-user-grid">
-        <PointsCard user={user} accountId={accountId} onChanged={onChanged} />
-        <InterviewsCard user={user} accountId={accountId} onOpenReport={onOpenReport} />
+        {user.isAdmin ? <div className="card admin-card"><h2>點數</h2><p className="admin-muted">管理者帳號沒有點數與方案，不需要加點。</p></div>
+          : <PointsCard user={user} accountId={accountId} onChanged={onChanged} />}
+        <div className="admin-user-column">
+          <PortfoliosCard user={user} accountId={accountId} onChanged={onChanged} />
+          <InterviewsCard user={user} accountId={accountId} onOpenReport={onOpenReport} />
+        </div>
       </div>
     </>
   );
@@ -353,8 +332,10 @@ function PointsCard({ user, accountId, onChanged }: { user: AdminUser; accountId
 
   return (
     <div className="card admin-card admin-points-card">
-      <h2>點數</h2>
+      <h2>點數 {user.planTier === "paid" ? <span className="badge badge-purple">付費版</span> : <span className="badge badge-gray">免費版</span>}</h2>
       <div className="admin-balance"><strong>{user.pointBalance}</strong><span>點</span></div>
+      {user.topupRequestedAt && <p className="admin-message">這位使用者點數用完，於 {date(user.topupRequestedAt)} 申請續購。加點後會維持付費版。</p>}
+      <p className="admin-muted">{user.planTier === "paid" ? "加點後維持付費版。" : "加點後會自動切換為付費版，對方重新整理或收到通知時畫面就會改變。"}</p>
       <label>點數
         <div className="admin-stepper">
           <button type="button" onClick={() => setAmount(String(Math.max(1, (Number(amount) || 1) - 1)))} aria-label="減少">−</button>
@@ -380,6 +361,84 @@ function PointsCard({ user, accountId, onChanged }: { user: AdminUser; accountId
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+}
+
+type AdminPortfolio = { portfolio: string; school: string; department: string; submittedAt: string | null; files: number; pendingRequest: boolean };
+
+function PortfoliosCard({ user, accountId, onChanged }: { user: AdminUser; accountId: string; onChanged: () => Promise<void> }) {
+  const [items, setItems] = useState<AdminPortfolio[] | null>(null);
+  const [error, setError] = useState("");
+  const [deleting, setDeleting] = useState<AdminPortfolio>();
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; ok: boolean }>();
+  const base = `/api/admin/users/${user.id}/portfolios`;
+
+  async function load() {
+    try {
+      setItems((await workspaceRequest<{ portfolios: AdminPortfolio[] }>(base, "GET", undefined, accountId)).portfolios);
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  useEffect(() => { void load(); }, [user.id]);
+
+  async function remove() {
+    if (!deleting) return;
+    if (reason.trim().length < 2) { setMessage({ text: "請填寫刪除原因（至少 2 個字），使用者會在通知中看到。", ok: false }); return; }
+    if (!window.confirm(`確定要刪除「${user.name}」的 ${deleting.school} ${deleting.department} 備審資料？刪除後無法復原。`)) return;
+    setBusy(true);
+    setMessage(undefined);
+    try {
+      await workspaceRequest(base, "POST", { portfolio: deleting.portfolio, submittedAt: deleting.submittedAt, reason: reason.trim() }, accountId);
+      setMessage({ text: `已刪除 ${deleting.school} ${deleting.department} 的備審資料，並通知使用者。`, ok: true });
+      setDeleting(undefined);
+      setReason("");
+      await Promise.all([load(), onChanged()]);
+    } catch (e) {
+      setMessage({ text: `刪除失敗：${(e as Error).message}`, ok: false });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card admin-card">
+      <h2>備審資料{items && <small>{items.length} 個校系</small>}</h2>
+      {message && <p role="status" className={message.ok ? "admin-message ok" : "admin-message admin-error"}>{message.text}</p>}
+      {error ? <p role="alert" className="admin-error">{error}</p> : !items ? <p className="admin-muted">載入中……</p> : !items.length ? (
+        <p className="admin-muted">這位使用者沒有上傳備審資料。</p>
+      ) : (
+        <div className="admin-requests">
+          {items.map(p => (
+            <article key={p.portfolio} className="admin-request">
+              <header>
+                <div>
+                  <strong>{p.school} · {p.department}</strong>
+                  <small>{p.files} 份 PDF · 上傳於 {date(p.submittedAt)}</small>
+                </div>
+                {p.pendingRequest && <span className="badge badge-amber">使用者已申請刪除</span>}
+              </header>
+              {deleting?.portfolio === p.portfolio ? (
+                <div className="admin-request-actions">
+                  <textarea rows={2} maxLength={500} placeholder="刪除原因（必填，會通知使用者）" value={reason} onChange={e => { setReason(e.target.value); setMessage(undefined); }} />
+                  <div>
+                    <button className="btn btn-danger" disabled={busy} onClick={() => void remove()}>{busy ? "刪除中…" : "確認刪除"}</button>
+                    <button className="btn btn-secondary" disabled={busy} onClick={() => { setDeleting(undefined); setReason(""); }}>取消</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="admin-request-actions">
+                  <div><button className="btn btn-secondary" disabled={busy} onClick={() => { setDeleting(p); setReason(""); setMessage(undefined); }}>刪除這份備審</button></div>
+                </div>
+              )}
+            </article>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -458,5 +517,98 @@ function InterviewsCard({ user, accountId, onOpenReport }: { user: AdminUser; ac
         </div>
       )}
     </div>
+  );
+}
+
+type RoleRequest = {
+  id: string; userId: string; userName: string; email: string | null; isAdmin: boolean;
+  reason: string; status: "pending" | "approved" | "rejected"; adminNote: string | null;
+  requestedAt: string; handledAt: string | null; handledBy: string | null;
+};
+const roleStatusText = { pending: "待審核", approved: "已同意", rejected: "未同意" } as const;
+
+export function RoleRequests({ accountId }: { accountId: string }) {
+  const [items, setItems] = useState<RoleRequest[] | null>(null);
+  const [error, setError] = useState("");
+  const [filter, setFilter] = useState<"pending" | "all">("pending");
+
+  async function load() {
+    try {
+      setItems((await workspaceRequest<{ requests: RoleRequest[] }>("/api/admin/role-requests", "GET", undefined, accountId)).requests);
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  useEffect(() => { void load(); }, []);
+
+  const shown = items?.filter(r => filter === "all" || r.status === "pending") ?? [];
+  return (
+    <div className="card admin-card">
+      <div className="admin-toolbar">
+        <h2>管理者申請</h2>
+        <select value={filter} onChange={e => setFilter(e.target.value as "pending" | "all")} aria-label="篩選申請">
+          <option value="pending">只看待審核</option>
+          <option value="all">全部申請</option>
+        </select>
+        <button className="btn btn-secondary" onClick={() => void load()}>重新整理</button>
+      </div>
+      <p className="admin-muted">使用者在「帳號設定」送出的申請會出現在這裡。同意後對方會立即成為管理者，失去面試與上傳備審功能。</p>
+      {error && <p role="alert" className="admin-error">{error}</p>}
+      {!items ? <p className="admin-muted">載入中……</p> : !shown.length ? (
+        <p className="admin-muted">{filter === "pending" ? "目前沒有待審核的管理者申請。" : "還沒有任何管理者申請。"}</p>
+      ) : (
+        <div className="admin-requests">
+          {shown.map(r => <RoleRequestItem key={r.id} item={r} accountId={accountId} onDone={load} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RoleRequestItem({ item, accountId, onDone }: { item: RoleRequest; accountId: string; onDone: () => Promise<void> }) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function decide(approve: boolean) {
+    if (!approve && !note.trim()) { setMessage("不同意時請填寫說明，讓申請人知道原因。"); return; }
+    if (approve && !window.confirm(`確定要讓「${item.userName}」成為管理者？`)) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      await workspaceRequest(`/api/admin/role-requests/${item.id}`, "POST", { approve, note: note.trim() }, accountId);
+      await onDone();
+    } catch (e) {
+      setMessage(`處理失敗：${(e as Error).message}`);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <article className={`admin-request ${item.status}`}>
+      <header>
+        <div>
+          <strong>{item.userName}</strong>
+          <small>{item.email ?? "（無電子郵件）"} · 申請於 {date(item.requestedAt)}</small>
+        </div>
+        <span className={`badge badge-${statusTone[item.status]}`}>{roleStatusText[item.status]}</span>
+      </header>
+      <p className="admin-request-reason"><span>申請原因</span>{item.reason}</p>
+      {item.status === "pending" ? (
+        <div className="admin-request-actions">
+          <textarea rows={2} maxLength={500} placeholder="給申請人的說明（不同意時必填）" value={note} onChange={e => { setNote(e.target.value); setMessage(""); }} />
+          <div>
+            <button className="btn btn-primary" disabled={busy} onClick={() => void decide(true)}>{busy ? "處理中…" : "同意"}</button>
+            <button className="btn btn-secondary" disabled={busy} onClick={() => void decide(false)}>不同意</button>
+          </div>
+          {message && <p role="alert" className="admin-error">{message}</p>}
+        </div>
+      ) : (
+        <div className="admin-request-result">
+          <p>{item.handledBy ?? "管理者"} 於 {date(item.handledAt)} 處理{item.adminNote ? `：${item.adminNote}` : ""}</p>
+        </div>
+      )}
+    </article>
   );
 }

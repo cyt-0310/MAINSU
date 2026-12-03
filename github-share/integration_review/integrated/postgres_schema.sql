@@ -8,6 +8,10 @@ ALTER TABLE public.users ADD COLUMN IF NOT EXISTS plan_tier text NOT NULL DEFAUL
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS point_balance integer NOT NULL DEFAULT 0
     CHECK (point_balance >= 0);
 
+-- A paid account whose points ran out chose to buy more (web_plan.py); cleared when an administrator adds points.
+-- Adding points sets plan_tier='paid'; choosing not to buy more sets plan_tier='free'. Interviews are kept.
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS topup_requested_at timestamptz;
+
 -- Administrators can open the admin console (web_admin.py).
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false;
 
@@ -88,5 +92,32 @@ BEGIN
     END IF;
 END $$;
 ALTER TABLE public.web_portfolio_deletion_requests ADD COLUMN IF NOT EXISTS submission_at text;
+
+-- Site text that administrators edit in the web app (web_content.py).
+-- key 'user_guide': {"sections":[{id,title,summary,body,audience}], "faqs":[{q,a,audience}]}.
+-- key 'plans': {"title","subtitle","description","packages":[{name,points,bonus,price,note}],"features":[text]}.
+-- No row means the web app shows its built-in default guide.
+CREATE TABLE IF NOT EXISTS public.site_content (
+    key text PRIMARY KEY,
+    content jsonb NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    updated_by uuid REFERENCES public.users(id) ON DELETE SET NULL
+);
+
+-- Requests to become an administrator (web_role_requests.py); approving sets users.is_admin.
+CREATE TABLE IF NOT EXISTS public.admin_role_requests (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    reason text NOT NULL CHECK (length(btrim(reason)) > 0),
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    admin_note text,
+    requested_at timestamptz NOT NULL DEFAULT now(),
+    handled_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
+    handled_at timestamptz,
+    CHECK ((status = 'pending') = (handled_at IS NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS admin_role_requests_one_pending
+    ON public.admin_role_requests (user_id) WHERE status = 'pending';
 
 COMMIT;

@@ -26,9 +26,13 @@ def require_admin(token):
 
 
 def user_rows():
+    from web_plan import ensure_schema as ensure_plan_schema
+
+    ensure_plan_schema()
     with pg.connect() as conn:
         rows = conn.execute(
-            'SELECT u.id, u.display_name, u.email, u.created_at, u.point_balance, u.is_admin, '
+            'SELECT u.id, u.display_name, u.email, u.created_at, u.point_balance, u.is_admin, u.plan_tier, '
+            'u.topup_requested_at, '
             '(u.password_hash IS NULL) AS no_password, '
             "(SELECT count(*) FROM public.interview_sessions s WHERE s.user_id=u.id) AS interviews, "
             "(SELECT count(*) FROM public.interview_sessions s WHERE s.user_id=u.id AND s.status='completed') "
@@ -42,6 +46,8 @@ def user_rows():
         'createdAt': row['created_at'].isoformat() if row['created_at'] else None,
         'pointBalance': row['point_balance'], 'isAdmin': bool(row['is_admin']),
         'canLogin': not row['no_password'], 'interviews': row['interviews'],
+        'planTier': row['plan_tier'],
+        'topupRequestedAt': row['topup_requested_at'].isoformat() if row['topup_requested_at'] else None,
         'completedInterviews': row['completed_interviews'], 'portfolios': row['portfolios'],
         'lastInterview': row['last_interview'].isoformat() if row['last_interview'] else None,
     } for row in rows]
@@ -82,16 +88,25 @@ def adjust_points(admin_id, user_id, body):
     if not 1 <= len(note) <= 100:
         raise ValueError('請填寫 1 到 100 字的調整原因。')
     from web_notifications import ADMIN_REASON_PREFIX, add_point_notice, ensure_schema
+    from web_plan import ensure_schema as ensure_plan_schema
 
     ensure_schema()
+    ensure_plan_schema()
     transaction_id = uuid4()
     with pg.connect() as conn:
+        # Adding points makes the account paid and answers any pending top-up request.
         row = conn.execute(
-            'UPDATE public.users SET point_balance=point_balance+%s WHERE id=%s AND point_balance+%s >= 0 '
-            'RETURNING point_balance', (delta, user_id, delta),
+            'UPDATE public.users SET point_balance=point_balance+%s, '
+            "plan_tier=CASE WHEN %s > 0 THEN 'paid' ELSE plan_tier END, "
+            'topup_requested_at=CASE WHEN %s > 0 THEN NULL ELSE topup_requested_at END '
+            'WHERE id=%s AND point_balance+%s >= 0 AND NOT is_admin '
+            'RETURNING point_balance, plan_tier', (delta, delta, delta, user_id, delta),
         ).fetchone()
         if row is None:
-            if conn.execute('SELECT 1 FROM public.users WHERE id=%s', (user_id,)).fetchone():
+            target = conn.execute('SELECT is_admin FROM public.users WHERE id=%s', (user_id,)).fetchone()
+            if target and target['is_admin']:
+                raise ValueError('管理者帳號沒有點數，不需要加點或扣點。')
+            if target:
                 raise ValueError('扣點後餘額不可小於 0。')
             raise LookupError
         conn.execute(
@@ -101,7 +116,7 @@ def adjust_points(admin_id, user_id, body):
              f'admin:{admin_id}:{uuid4()}', UUID(admin_id)),
         )
         add_point_notice(conn, user_id, transaction_id, delta, note)
-    return {'pointBalance': row['point_balance']}
+    return {'pointBalance': row['point_balance'], 'planTier': row['plan_tier']}
 
 
 def set_admin(admin_id, user_id, body):
@@ -130,9 +145,15 @@ async def admin_endpoint(request):
             return response({'history': await run_in_threadpool(point_history, user_id)})
         if action == 'interviews' and request.method == 'GET':
             return response({'interviews': await run_in_threadpool(user_interviews, user_id)})
+        # web_deletions imports this module, so its functions are imported here.
+        from web_deletions import admin_delete, user_portfolios
+        if action == 'portfolios' and request.method == 'GET':
+            return response({'portfolios': await run_in_threadpool(user_portfolios, user_id)})
         body = await request.json()
         if not isinstance(body, dict):
             raise ValueError('資料格式不正確。')
+        if action == 'portfolios' and request.method == 'POST':
+            return response(await run_in_threadpool(admin_delete, admin['id'], user_id, body))
         if action == 'points' and request.method == 'POST':
             return response(await run_in_threadpool(adjust_points, admin['id'], user_id, body))
         if action == 'role' and request.method == 'POST':
@@ -141,7 +162,7 @@ async def admin_endpoint(request):
     except Forbidden as error:
         return response({'error': str(error)}, 403)
     except LookupError:
-        return response({'error': '找不到這個使用者。'}, 404)
+        return response({'error': '找不到這個使用者或備審資料，請重新整理。'}, 404)
     except (ValueError, TypeError) as error:
         return response({'error': str(error) if type(error) is ValueError else '資料格式不正確。'}, 400)
 

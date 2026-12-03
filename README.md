@@ -53,6 +53,7 @@ powershell -ExecutionPolicy Bypass -File .\start-all.ps1
 | 備審資料 | 上傳 PDF（學習歷程自述必傳 1 份、多元表現最多 10 份、課程學習成果最多 3 份，每份 ≤ 5 MB），背景解析並產生題庫 |
 | 模擬面試 | 語音或文字作答，依回答完整度動態追問，最多 15 題、20 分鐘 |
 | 面試報告 | 完整度、相關度、一致性、口語表達（語音）加權總分與等第，逐題建議 |
+| 方案切換 | 管理者為免費版帳號**加點會自動切換成付費版**。付費版點數用完時會跳出詢問：「要續購」維持付費版並通知管理者加點（`users.topup_requested_at`）；「不用了」切回免費版。面試紀錄、報告與備審都會保留 |
 | 點數 | **每開始一場新的個人化面試扣 1 點**。接續未完成的面試不扣點。開始前須完成備審分析 |
 | 備審刪除 | 每個帳號共用 **3 次自助刪除**，成功才扣除次數。額度用完後可填寫原因向管理員申請 |
 | 通知鈴鐺 | 點數調整、刪除申請、審核結果都會通知；點選通知會跳到相關頁面 |
@@ -61,12 +62,13 @@ powershell -ExecutionPolicy Bypass -File .\start-all.ps1
 
 ## 管理者
 
-管理者身分存在資料庫 `users.is_admin`，換任何電腦登入都一樣。管理者的左側欄會多出「管理後台」：
+管理者身分存在資料庫 `users.is_admin`，換任何電腦登入都一樣。管理者帳號**沒有面試、上傳備審、申請校系與購買方案**（後端也會拒絕管理者開始面試或上傳備審），登入後直接進入管理頁面，左側欄只有：
 
-- **使用者**：查看所有使用者、每場面試的逐題回答與完整報告（唯讀）。
-- **點數**：為使用者加點或扣點（需填原因），對方會收到通知；所有異動記錄在 `point_transactions`。
+- **使用者與點數**：搜尋使用者後按「管理」。可加點或扣點（需填原因），對方會收到通知，所有異動記錄在 `point_transactions`。使用者頁面的「備審資料」可**直接刪除**某個校系的備審（需填原因、會通知使用者、不扣使用者的自助刪除次數）。也能查看該使用者的面試紀錄（唯讀），以及設定或移除他人的管理者身分（不能移除自己的）。
 - **備審刪除申請**：查看原因後執行刪除，或填寫說明退回。刪除成功後會彈出通知，該校系可重新上傳。刪除範圍包含 PDF、解析結果、結構化事件、候選技能及 RAG 檢索資料。其他校系共用的內容會保留供該校系使用。
-- **設定管理者**：在使用者頁面設定或移除他人的管理者身分（不能移除自己的）。
+- **管理者申請**：一般使用者可在「帳號設定」填寫原因申請成為管理者，所有管理者會收到通知。同意後對方立即成為管理者（點通知會重新整理頁面）；不同意須填說明，對方可重新申請。記錄在 `admin_role_requests`。
+- **方案內容**：編輯首頁與「購買方案」頁的點數方案（名稱、點數、贈點、價格、說明）、方案標題與特色，儲存在 `site_content`（key `plans`）。每場面試扣 1 點是後端規則，不在這裡設定。
+- **使用說明**：編輯所有使用者看到的使用說明與常見問題。每一段可設定顯示給所有人／免費版／付費版／管理者，可新增、刪除、排序，並可預覽不同帳號看到的樣子。儲存在 Neon 的 `site_content` 資料表；按「還原預設內容」會刪除該筆資料，改回程式內建的預設內容。
 
 新增第一位管理者請直接在 Neon 執行：
 
@@ -87,7 +89,9 @@ UPDATE public.users SET is_admin = true WHERE email = '<電子郵件>';
 | 面試過程與報告 | `interview_sessions`、`interview_questions`、`answers`、`reports` 等 |
 | 點數異動（管理者調整、面試扣點） | `point_transactions` |
 | 通知鈴鐺 | `user_notifications` |
-| 備審刪除 | 自助刪除及管理員申請都記錄在 `web_portfolio_deletion_requests`，網站通知記錄在 `user_notifications` |
+| 備審刪除 | 自助刪除、管理員申請及管理員直接刪除都記錄在 `web_portfolio_deletion_requests`，網站通知記錄在 `user_notifications` |
+| 管理者申請 | `admin_role_requests` |
+| 使用說明、方案內容（管理者編輯的內容） | `site_content`（key `user_guide`、`plans`） |
 
 - 新增的資料表與欄位定義在 `github-share/integration_review/integrated/postgres_schema.sql`。使用同一個 Neon 時不需要另外執行；後端第一次用到時也會自動建立通知與刪除申請的資料表。
 - `MAINSU-upload/github-share/web_data/` 只是本機快取，可以整個刪掉，需要時會自動從資料庫取回。
@@ -97,7 +101,7 @@ UPDATE public.users SET is_admin = true WHERE email = '<電子郵件>';
 
 ## API 一覽
 
-除了 `/api/health` 與 `/api/account/*`，所有 API 都需要登入（未登入回 401）。
+除了 `/api/health`、`GET /api/plans` 與 `/api/account/*`，所有 API 都需要登入（未登入回 401）。
 
 | 方法 | 路徑 | 說明 |
 |---|---|---|
@@ -119,6 +123,10 @@ UPDATE public.users SET is_admin = true WHERE email = '<電子郵件>';
 | POST | `/api/voice-interviews/free-report` | 儲存快速基礎練習的紀錄 |
 | GET | `/api/notifications` | 通知與未讀數 |
 | POST | `/api/notifications/read` | 全部標為已讀 |
+| GET／POST | `/api/admin-requests` | 自己最近一筆管理者申請／送出 `{reason}` |
+| POST | `/api/plan-renewal` | 點數用完時的選擇 `{renew}`：`true` 續購（維持付費版）、`false` 切回免費版 |
+| GET | `/api/guide` | 使用說明內容（`content` 為 `null` 時使用內建預設） |
+| GET | `/api/plans` | 方案內容，不需登入（`content` 為 `null` 時使用內建預設） |
 
 管理者專用（非管理者回 403）：
 
@@ -128,12 +136,17 @@ UPDATE public.users SET is_admin = true WHERE email = '<電子郵件>';
 | GET | `/api/admin/users/{uid}/interviews` | 使用者的面試紀錄 |
 | GET／POST | `/api/admin/users/{uid}/points` | 點數紀錄／調整 `{delta, reason}` |
 | POST | `/api/admin/users/{uid}/role` | 設定管理者 `{isAdmin}` |
+| GET／POST | `/api/admin/users/{uid}/portfolios` | 使用者的備審列表／直接刪除 `{portfolio, submittedAt, reason}` |
+| GET | `/api/admin/role-requests` | 所有管理者申請 |
+| POST | `/api/admin/role-requests/{rid}` | 審核 `{approve, note}` |
+| PUT／DELETE | `/api/admin/guide` | 儲存使用說明 `{sections, faqs}`／還原預設 |
+| PUT／DELETE | `/api/admin/plans` | 儲存方案 `{title, subtitle, description, packages, features}`／還原預設 |
 | GET | `/api/admin/deletions` | 所有刪除申請 |
 | POST | `/api/admin/deletions/{rid}` | 審核 `{approve, note}` |
 
 ## 尚未完成
 
 - 忘記密碼／重設密碼（使用說明已預先寫入，標示「即將開放」）。
-- 購買方案的線上付款；目前點數由管理者手動調整。
+- 購買方案的線上付款；方案內容可由管理者編輯，但點數仍由管理者手動調整。
 - 刪除帳號。
 - 面部行為分析（介面保留欄位，顯示「未評估」）。

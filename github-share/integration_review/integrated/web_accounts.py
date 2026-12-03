@@ -67,7 +67,8 @@ def public_account(conn, account):
 def postgres_account(conn, account):
     return {'id': account['id'].hex, 'email': account['email'], 'name': account['display_name'],
             'targets': pg.targets(conn, account['id']), 'legacy': False, 'pointBalance': account['point_balance'],
-            'isAdmin': bool(account.get('is_admin')), 'planTier': account.get('plan_tier', 'free')}
+            'isAdmin': bool(account.get('is_admin')), 'planTier': account.get('plan_tier', 'free'),
+            'topupRequested': account.get('topup_requested_at') is not None}
 
 
 def packed_password(salt, secret_hash):
@@ -273,7 +274,8 @@ async def account_endpoint(request):
 
 async def protect_workspaces(request, call_next):
     path = request.url.path
-    if not path.startswith('/api/') or path == '/api/health':
+    # The plan description is also shown on the landing page, before anyone signs in.
+    if not path.startswith('/api/') or path == '/api/health' or (path == '/api/plans' and request.method == 'GET'):
         return await call_next(request)
     if request.method not in ('GET', 'HEAD', 'OPTIONS'):
         origin = request.headers.get('origin')
@@ -289,6 +291,9 @@ async def protect_workspaces(request, call_next):
         return response({'error': '登入帳號已變更，請重新整理。'}, 409)
     if request.method == 'POST' and path.rstrip('/') == '/api/portfolios' and account.get('planTier') != 'paid':
         return response({'error': '上傳備審資料為付費版功能。'}, 403)
+    # Administrator accounts only manage the site; they do not upload portfolios or take interviews.
+    if account.get('isAdmin') and request.method == 'POST' and path.startswith(('/api/portfolios', '/api/voice-interviews')):
+        return response({'error': '管理者帳號不提供面試與上傳備審功能。'}, 403)
     private_root = DATA / ('postgres_cache' if pg.enabled() else 'workspaces') / account['id']
     request.state.workspace = private_root
     marker = workspace.set(DATA if account['legacy'] else private_root)

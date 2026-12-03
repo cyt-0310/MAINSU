@@ -19,13 +19,16 @@ function ago(value: string) {
 
 function kindStyle(n: Notice) {
   if (n.kind === "points") return n.title.includes("扣除") ? "minus" : "plus";
-  if (n.kind === "deletion_approved") return "plus";
-  if (n.kind === "deletion_rejected") return "minus";
+  if (n.kind === "deletion_approved" || n.kind === "admin_approved") return "plus";
+  if (n.kind === "deletion_rejected" || n.kind === "admin_rejected") return "minus";
   return "info";
 }
 
 function linkText(kind: string) {
-  if (kind === "deletion_request") return "前往審核";
+  if (kind === "deletion_request" || kind === "admin_request") return "前往審核";
+  if (kind === "topup_request") return "前往加點";
+  if (kind === "admin_approved") return "重新整理";
+  if (kind === "admin_rejected") return "查看申請";
   if (kind === "deletion_approved" || kind === "deletion_rejected") return "查看備審資料";
   if (kind === "points") return "查看點數";
   return "";
@@ -33,9 +36,9 @@ function linkText(kind: string) {
 
 function kindIcon(n: Notice) {
   if (n.kind === "points") return n.title.includes("扣除") ? "−" : "＋";
-  if (n.kind === "deletion_approved") return "✓";
-  if (n.kind === "deletion_rejected") return "✕";
-  if (n.kind === "deletion_request") return "!";
+  if (n.kind === "deletion_approved" || n.kind === "admin_approved") return "✓";
+  if (n.kind === "deletion_rejected" || n.kind === "admin_rejected") return "✕";
+  if (n.kind === "deletion_request" || n.kind === "admin_request" || n.kind === "topup_request") return "!";
   return "•";
 }
 

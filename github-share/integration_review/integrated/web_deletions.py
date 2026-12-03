@@ -477,6 +477,56 @@ async def admin_endpoint(request):
         return response({'error': '備審刪除操作失敗，請稍後再試。'}, 500)
 
 
+def user_portfolios(user_id):
+    """Every school submission of one account, for the administrator's direct deletion."""
+    ensure_schema()
+    with pg.connect() as conn:
+        pending = {row['school_key'] for row in conn.execute(
+            "SELECT school_key FROM public.web_portfolio_deletion_requests WHERE user_id=%s AND status='pending'",
+            (user_id,)).fetchall()}
+        items = [{
+            'portfolio': key, 'school': record.get('school', ''), 'department': record.get('department', ''),
+            'submittedAt': record.get('submittedAt'), 'files': len(record.get('files', [])),
+            'pendingRequest': key in pending,
+        } for key, record in submissions(conn, user_id).items() if record]
+    return sorted(items, key=lambda item: item['submittedAt'] or '', reverse=True)
+
+
+def admin_delete(admin_id, user_id, body):
+    """An administrator deletes a user's portfolio directly; it does not use the user's self-service quota."""
+    ensure_schema()
+    key, submitted_at = submission_target(body)
+    reason = body.get('reason')
+    reason = reason.strip() if isinstance(reason, str) else ''
+    if not 2 <= len(reason) <= 500:
+        raise ValueError('請填寫刪除原因（2 到 500 字），使用者會在通知中看到。')
+    with pg.connect() as conn:
+        conn.execute('SELECT id FROM public.users WHERE id=%s FOR NO KEY UPDATE', (user_id,))
+        record = manifest(conn, user_id, key)
+        if record is None:
+            raise LookupError
+        result = delete_portfolio(conn, user_id, key, submitted_at)
+        # A pending request for the same school is answered by this deletion.
+        updated = conn.execute(
+            "UPDATE public.web_portfolio_deletion_requests SET status='approved', admin_note=%s, handled_by=%s, "
+            "handled_at=now(), result=%s WHERE user_id=%s AND school_key=%s AND status='pending' RETURNING id",
+            (reason, UUID(admin_id), pg.jsonb(result), user_id, key),
+        ).fetchone()
+        if updated is None:
+            conn.execute(
+                'INSERT INTO public.web_portfolio_deletion_requests (user_id, school_key, school, department, reason, '
+                "status, admin_note, handled_by, handled_at, result, submission_at) "
+                "VALUES (%s,%s,%s,%s,'管理者直接刪除','approved',%s,%s,now(),%s,%s)",
+                (user_id, key, record['school'], record['department'], reason, UUID(admin_id),
+                 pg.jsonb(result), submitted_at),
+            )
+        target = f"{record['school']} {record['department']}"
+        add_notice(conn, user_id, 'deletion_approved', '備審資料已刪除',
+                   f'管理員已刪除你在{target}的備審資料，現在可以重新上傳。｜說明：{reason}')
+    refresh_cache_after_deletion(user_id, key)
+    return {'result': result}
+
+
 def approved_and_gone(user_id, present_keys):
     """School keys whose deletion was approved and that have not been uploaded again since."""
     if not schema_ready:

@@ -9,6 +9,8 @@ export type Account = {
   pointBalance: number | null;
   isAdmin?: boolean;
   planTier?: "free" | "paid";
+  /** A paid account with no points left that chose to buy more; cleared when points are added. */
+  topupRequested?: boolean;
 };
 
 export async function workspaceRequest<T>(path: string, method = "GET", body?: unknown, accountId?: string): Promise<T> {

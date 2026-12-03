@@ -8,9 +8,10 @@ import { FollowupAnalysis } from "./FollowupAnalysis";
 import { FaceAnalysisReportPreview, FaceAnalysisSetup } from "./FaceAnalysisPreview";
 import { reportText } from "./reportText";
 import { SearchSelect, schoolCatalog, schoolNames } from "./SchoolSearch";
-import { AdminPanel, openAdminTab } from "./Admin";
+import { AdminPanel, RoleRequests } from "./Admin";
 import { NotificationBell } from "./Notifications";
-import { UserGuide } from "./Guide";
+import { GuideEditor, UserGuide } from "./Guide";
+import { PlansEditor, packageNote, packageSummary, usePlans } from "./Plans";
 import { saveFreeReport, workspaceRequest, workspaceStorage, type Account } from "./workspace";
 
 type Page =
@@ -29,6 +30,9 @@ type Page =
   | "history"
   | "settings"
   | "admin"
+  | "adminDeletions"
+  | "adminPlans"
+  | "adminRoles"
   | "guide"
   | "logout";
 
@@ -300,6 +304,17 @@ function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
+// Administrator accounts only manage the site: no interviews, portfolios or plans of their own.
+const adminNav: { page: Page; label: string; icon: IconName }[] = [
+  { page: "admin", label: "使用者與點數", icon: "user" },
+  { page: "adminDeletions", label: "備審刪除申請", icon: "file" },
+  { page: "adminRoles", label: "管理者申請", icon: "shield" },
+  { page: "adminPlans", label: "方案內容", icon: "wallet" },
+  { page: "guide", label: "使用說明", icon: "file" },
+  { page: "settings", label: "帳號設定", icon: "settings" },
+];
+const adminPages: Page[] = ["admin", "adminDeletions", "adminRoles", "adminPlans", "guide", "settings", "logout"];
+
 const appNav: { page: Page; label: string; icon: IconName }[] = [
   { page: "dashboard", label: "總覽", icon: "home" },
   { page: "profile", label: "申請校系", icon: "user" },
@@ -320,15 +335,18 @@ function AppShell({
   children: ReactNode;
 }) {
   const profile = useContext(AccountContext);
+  const refreshAccount = useContext(AccountRefreshContext);
   return (
     <div className="app-shell">
+      {profile && !profile.isAdmin && profile.planTier === "paid" && profile.pointBalance === 0 && !profile.topupRequested &&
+        <RenewalDialog accountId={profile.id} onDone={async next => { await refreshAccount(); go(next); }} />}
       <aside className="sidebar">
-        <button onClick={() => go("dashboard")} className="logo-button">
+        <button onClick={() => go(profile?.isAdmin ? "admin" : "dashboard")} className="logo-button">
           <Brand />
         </button>
         <nav className="side-nav">
-          <p className="nav-label">學習空間</p>
-          {appNav.filter(item => item.page !== "upload" || profile?.planTier === "paid").map((item) => (
+          <p className="nav-label">{profile?.isAdmin ? "管理" : "學習空間"}</p>
+          {(profile?.isAdmin ? adminNav : appNav.filter(item => item.page !== "upload" || profile?.planTier === "paid")).map((item) => (
             <button
               key={item.page}
               className={page === item.page ? "active" : ""}
@@ -339,16 +357,6 @@ function AppShell({
               {page === item.page && <i />}
             </button>
           ))}
-          {profile?.isAdmin && (
-            <>
-              <p className="nav-label">管理</p>
-              <button className={page === "admin" ? "active" : ""} onClick={() => go("admin")}>
-                <Icon name="shield" size={19} />
-                <span>管理後台</span>
-                {page === "admin" && <i />}
-              </button>
-            </>
-          )}
         </nav>
         <div className="side-user">
           <div>
@@ -365,8 +373,12 @@ function AppShell({
           <div className="topbar">
             <div />
             <div className="top-actions">
-              <NotificationBell accountId={profile.id} onOpen={kind => {
-                if (kind === "deletion_request" && profile.isAdmin) { openAdminTab("deletions"); go("admin"); }
+              <NotificationBell accountId={profile.id} onPointsChanged={() => void refreshAccount()} onOpen={kind => {
+                if (kind === "deletion_request" && profile.isAdmin) go("adminDeletions");
+                else if (kind === "admin_request" && profile.isAdmin) go("adminRoles");
+                else if (kind === "admin_approved") window.location.reload();
+                else if (kind === "admin_rejected") go("settings");
+                else if (kind === "topup_request" && profile.isAdmin) go("admin");
                 else if (kind === "deletion_approved" || kind === "deletion_rejected") go("upload");
                 else if (kind === "points") go("plans");
               }} />
@@ -379,11 +391,6 @@ function AppShell({
   );
 }
 
-const pointPackages = [
-  { points: 5, bonus: 1 },
-  { points: 10, bonus: 3 },
-];
-const pricePerPoint = 30;
 
 function AccountPlanBadge() {
   const account = useContext(AccountContext);
@@ -393,6 +400,7 @@ function AccountPlanBadge() {
 }
 
 function Landing({ go }: { go: (page: Page) => void }) {
+  const plans = usePlans();
   return (
     <div className="landing">
       <header className="landing-nav">
@@ -590,19 +598,12 @@ function Landing({ go }: { go: (page: Page) => void }) {
           <div className="pricing-grid pricing-grid-personalized">
             <Card className="price-card featured">
               <Badge tone="purple">付費版</Badge>
-              <h3>個人化備審模擬面試</h3>
-              <p>每場使用 1 點</p>
-              <strong className="price">{pointPackages[0].points} 點 NT${pointPackages[0].points * pricePerPoint}</strong>
+              <h3>{plans.title}</h3>
+              {plans.subtitle && <p>{plans.subtitle}</p>}
+              <strong className="price">{plans.packages[0].points} 點 NT${plans.packages[0].price}</strong>
               <ul>
-                {[
-                  pointPackages.map(({ points, bonus }) => `買 ${points} 點送 ${bonus} 點，共 ${points + bonus} 點`).join("，"),
-                  "每人最多上傳 6 組備審資料，可沿用既有資料",
-                  "每場以 20 分鐘為基準，包含自介和 1～2 個學習歷程主題",
-                  "每單元 1 題主問題、最多 2 次動態追問，自我介紹最多追問 1 次",
-                  "檢核回答與備審的一致性，提供加權總分、A～E 等第與逐題改善建議",
-                  "語音面試可選擇攝影機預覽，面部分析尚未開放",
-                ].map((x) => (
-                  <li key={x}>
+                {[packageSummary(plans.packages), ...plans.features].map((x, i) => (
+                  <li key={i}>
                     <Icon name="check" size={16} />
                     {x}
                   </li>
@@ -773,6 +774,7 @@ const PageTitle = ({
 function PointBalance() {
   const account = useContext(AccountContext);
   const [balance, setBalance] = useState(account?.pointBalance ?? null);
+  useEffect(() => { setBalance(account?.pointBalance ?? null); }, [account?.pointBalance]);
   useEffect(() => {
     if (!account) return;
     let active = true;
@@ -788,26 +790,63 @@ function PointBalance() {
   );
 }
 
+function RenewalDialog({ accountId, onDone }: { accountId: string; onDone: (next: Page) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function choose(renew: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      await workspaceRequest("/api/plan-renewal", "POST", { renew }, accountId);
+      await onDone(renew ? "plans" : "dashboard");
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="portfolio-modal-backdrop">
+      <div className="portfolio-modal renewal-modal" role="dialog" aria-modal="true" aria-labelledby="renewal-title">
+        <h2 id="renewal-title">你的點數已經用完了</h2>
+        <p>要續購點數、繼續使用付費版嗎？</p>
+        <ul>
+          <li><b>要續購</b>：維持付費版，系統會通知管理者為你加點，加點後就能開始新的面試。</li>
+          <li><b>不用了</b>：切換回免費版。之後只要再加點，就會自動恢復付費版。</li>
+        </ul>
+        <p className="portfolio-modal-hint">不論選哪一個，你的面試紀錄、報告與備審資料都會保留，可以在「面試紀錄」查看。</p>
+        {error && <p role="alert" className="admin-error">{error}</p>}
+        <div className="portfolio-modal-actions">
+          <button type="button" className="portfolio-secondary" disabled={busy} onClick={() => void choose(false)}>不用了，切換回免費版</button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void choose(true)}>{busy ? "處理中…" : "要，續購點數"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function PurchasePlans({ go }: { go: (page: Page) => void }) {
+  const plans = usePlans();
+  const account = useContext(AccountContext);
   return (
     <AppShell page="plans" go={go}>
       <PageTitle
         title="購買方案"
-        desc="個人化備審模擬面試每場使用 1 點。"
+        desc={plans.description}
         action={<Button variant="secondary" onClick={() => go("dashboard")}>返回總覽</Button>}
       />
+      {account?.topupRequested && <p className="renewal-pending" role="status">已通知管理者你要續購點數。管理者加點後，你就能開始新的面試；你的付費版功能與紀錄都會保留。</p>}
       <div className="purchase-status">
         <span>目前方案</span>
         <AccountPlanBadge />
         <PointBalance />
       </div>
       <div className="pricing-grid purchase-plans">
-        {pointPackages.map(({ points, bonus }) => (
-          <Card className="price-card" key={points}>
-            <Badge tone="purple">加贈 {bonus} 點</Badge>
-            <h2>{points} 點方案</h2>
-            <strong className="price">NT${points * pricePerPoint}</strong>
-            <p>含贈點共 {points + bonus} 點，可練習 {points + bonus} 場個人化面試。</p>
+        {plans.packages.map((p, i) => (
+          <Card className="price-card" key={i}>
+            {p.bonus > 0 && <Badge tone="purple">加贈 {p.bonus} 點</Badge>}
+            <h2>{p.name}</h2>
+            <strong className="price">NT${p.price}</strong>
+            <p>{packageNote(p)}</p>
           </Card>
         ))}
       </div>
@@ -817,6 +856,8 @@ function PurchasePlans({ go }: { go: (page: Page) => void }) {
 
 type DashboardPortfolio = ApplicationTarget & { id:string; status:string; files:{id:string}[]; message?:string };
 const AccountContext = createContext<Account | null>(null);
+/** Reloads the signed-in account (points, plan) from the server. */
+const AccountRefreshContext = createContext<() => Promise<void>>(async () => {});
 
 function useInterviewHistory() {
   const account = useContext(AccountContext);
@@ -1863,7 +1904,65 @@ function Settings({ go, needsName, onSaved, onAccount }: {
           <span role="status">{message}</span><Button onClick={saveName} disabled={saving}>{needsName?"儲存並繼續面試":"儲存變更"}</Button>
         </div>
       </Card>
+      {!account.isAdmin && <AdminApplyCard accountId={account.id} />}
     </AppShell>
+  );
+}
+
+type AdminApplication = { id: string; reason: string; status: "pending" | "approved" | "rejected"; adminNote: string | null; requestedAt: string; handledAt: string | null };
+
+function AdminApplyCard({ accountId }: { accountId: string }) {
+  const [current, setCurrent] = useState<AdminApplication | null | undefined>(undefined);
+  const [reason, setReason] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const when = (value: string | null) => value ? new Date(value).toLocaleString("zh-TW", { dateStyle: "medium", timeStyle: "short" }) : "";
+
+  useEffect(() => {
+    workspaceRequest<{ request: AdminApplication | null }>("/api/admin-requests", "GET", undefined, accountId)
+      .then(data => setCurrent(data.request))
+      .catch(error => { setCurrent(null); setMessage((error as Error).message); });
+  }, [accountId]);
+
+  async function apply() {
+    if (reason.trim().length < 2) { setMessage("請填寫申請原因（至少 2 個字）。"); return; }
+    setBusy(true);
+    setMessage("");
+    try {
+      const data = await workspaceRequest<{ request: AdminApplication }>("/api/admin-requests", "POST", { reason: reason.trim() }, accountId);
+      setCurrent(data.request);
+      setReason("");
+    } catch (error) {
+      setMessage((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const canApply = current !== undefined && current?.status !== "pending" && current?.status !== "approved";
+  return (
+    <Card className="settings-content admin-apply">
+      <div className="settings-heading">
+        <h2>申請成為管理者</h2>
+        <p>管理者可以管理使用者點數、刪除備審資料、編輯方案與使用說明。成為管理者後，這個帳號就不能進行模擬面試與上傳備審。</p>
+      </div>
+      {current === undefined ? <p>載入中……</p> : <>
+        {current?.status === "pending" && <p className="admin-apply-status pending">已於 {when(current.requestedAt)} 送出申請，等待管理者審核。審核結果會透過通知鈴鐺告訴你。<br /><small>申請原因：{current.reason}</small></p>}
+        {current?.status === "approved" && <p className="admin-apply-status ok">申請已通過，請重新整理頁面。</p>}
+        {current?.status === "rejected" && <p className="admin-apply-status rejected">上次的申請未通過{current.adminNote ? `：${current.adminNote}` : "。"}你可以重新申請。</p>}
+        {canApply && <div className="settings-form">
+          <label>
+            申請原因（必填）
+            <textarea rows={3} maxLength={500} value={reason} placeholder="例如：我是 MAINSU 專題組員，負責管理使用者與備審資料。" onChange={e => { setReason(e.target.value); setMessage(""); }} />
+            <small>{reason.trim().length}/500</small>
+          </label>
+        </div>}
+        <div className="form-actions">
+          <span role="status">{message}</span>
+          {canApply && <Button onClick={apply} disabled={busy}>{busy ? "送出中…" : "送出申請"}</Button>}
+        </div>
+      </>}
+    </Card>
   );
 }
 
@@ -1877,10 +1976,16 @@ export default function App() {
     if (!account) return;
     setAccount(await workspaceRequest<Account>("/api/account/me", "PATCH", { targets }, account.id));
   }
+  async function refreshAccount() {
+    try {
+      const profile = await workspaceRequest<Account>("/api/account/me");
+      setAccount(current => current && current.id === profile.id ? profile : current);
+    } catch {}
+  }
   function onAuthenticated(profile: Account) {
     setAccountError("");
     setAccount(profile);
-    setPage("dashboard");
+    setPage(profile.isAdmin ? "admin" : "dashboard");
     window.scrollTo({ top: 0 });
   }
   const [interviewTarget, setInterviewTarget] = useState<ApplicationTarget>();
@@ -1910,11 +2015,14 @@ export default function App() {
       return;
     }
     if (!account && next !== "landing" && next !== "login" && next !== "register") next = "login";
+    if (account?.isAdmin && !adminPages.includes(next)) next = "admin";
     if (next === "upload" && account?.planTier !== "paid") next = "plans";
     if((next==="prepare"||next==="interview")&&!account?.name.trim()){
       setPendingInterview(next);setPage("settings");window.scrollTo({top:0});return;
     }
     setPendingInterview(undefined);
+    // Points and plan can change elsewhere (an interview, an administrator), so reload them on every page change.
+    if (account) void refreshAccount();
     if (next !== "interview" && !(next === "report" && page === "interview")) {
       setInterviewTarget(undefined);
     }
@@ -1956,16 +2064,26 @@ export default function App() {
       case "history":
         return <History go={go} onSelect={session=>{setSelectedReport(session);go("report");}} />;
       case "guide":
-        return <AppShell page="guide" go={go}><PageTitle eyebrow="使用說明" title="MAINSU 使用說明書" desc="查看帳號可用功能的操作方式與常見問題。" /><UserGuide isAdmin={!!account?.isAdmin} isPaid={account?.planTier === "paid"} onNavigate={go} /></AppShell>;
+        if (account?.isAdmin) return <AppShell page="guide" go={go}><PageTitle eyebrow="管理" title="編輯使用說明" desc="修改使用者看到的使用說明與常見問題，儲存後立即生效。" /><GuideEditor accountId={account.id} /></AppShell>;
+        return <AppShell page="guide" go={go}><PageTitle eyebrow="使用說明" title="MAINSU 使用說明書" desc="查看帳號可用功能的操作方式與常見問題。" /><UserGuide isPaid={account?.planTier === "paid"} onNavigate={go} /></AppShell>;
       case "admin":
         if (!account?.isAdmin) return <Dashboard go={go} schools={schools} onResume={(target,id)=>{setInterviewMode("voice");setInterviewCameraPreview(false);setInterviewTarget(target);setResumeId(id);go("interview");}} />;
-        return <AppShell page="admin" go={go}><PageTitle eyebrow="管理後台" title="使用者與備審管理" desc="查看使用者與面試紀錄、調整點數、審核備審刪除申請。" /><AdminPanel accountId={account.id} renderReport={(session,owner,onBack)=><Report go={go} session={session} free={session.id.startsWith("free-")} adminView={{owner,onBack}}/>} /></AppShell>;
+        return <AppShell page="admin" go={go}><PageTitle eyebrow="管理" title="使用者與點數" desc="搜尋使用者、加點或扣點、刪除使用者的備審資料。" /><AdminPanel key="users" tab="users" accountId={account.id} renderReport={(session,owner,onBack)=><Report go={go} session={session} free={session.id.startsWith("free-")} adminView={{owner,onBack}}/>} /></AppShell>;
+      case "adminPlans":
+        if (!account?.isAdmin) return <Dashboard go={go} schools={schools} onResume={(target,id)=>{setInterviewMode("voice");setInterviewCameraPreview(false);setInterviewTarget(target);setResumeId(id);go("interview");}} />;
+        return <AppShell page="adminPlans" go={go}><PageTitle eyebrow="管理" title="方案內容" desc="修改首頁與「購買方案」頁顯示的點數方案、價格與特色。" /><PlansEditor accountId={account.id} /></AppShell>;
+      case "adminRoles":
+        if (!account?.isAdmin) return <Dashboard go={go} schools={schools} onResume={(target,id)=>{setInterviewMode("voice");setInterviewCameraPreview(false);setInterviewTarget(target);setResumeId(id);go("interview");}} />;
+        return <AppShell page="adminRoles" go={go}><PageTitle eyebrow="管理" title="管理者申請" desc="審核使用者申請成為管理者。" /><RoleRequests accountId={account.id} /></AppShell>;
+      case "adminDeletions":
+        if (!account?.isAdmin) return <Dashboard go={go} schools={schools} onResume={(target,id)=>{setInterviewMode("voice");setInterviewCameraPreview(false);setInterviewTarget(target);setResumeId(id);go("interview");}} />;
+        return <AppShell page="adminDeletions" go={go}><PageTitle eyebrow="管理" title="備審刪除申請" desc="審核使用者送出的備審刪除申請。" /><AdminPanel key="deletions" tab="deletions" accountId={account.id} renderReport={()=>null} /></AppShell>;
       case "settings":
         return <Settings go={go} onAccount={setAccount} needsName={!!pendingInterview} onSaved={()=>{if(pendingInterview)go(pendingInterview);}} />;
     }
   }
-  return <AccountContext.Provider value={account} key={account?.id}>
+  return <AccountRefreshContext.Provider value={refreshAccount}><AccountContext.Provider value={account} key={account?.id}>
     {accountError && <p role="alert">{accountError}</p>}
     {view()}
-  </AccountContext.Provider>;
+  </AccountContext.Provider></AccountRefreshContext.Provider>;
 }

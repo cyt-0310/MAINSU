@@ -104,20 +104,16 @@ CREATE TABLE IF NOT EXISTS public.site_content (
     updated_by uuid REFERENCES public.users(id) ON DELETE SET NULL
 );
 
--- Requests to become an administrator (web_role_requests.py); approving sets users.is_admin.
-CREATE TABLE IF NOT EXISTS public.admin_role_requests (
+
+-- One row per question bank practice started (web_interviews.py). Rows stay when a practice is given up,
+-- so the free plan's 3 practices a day count abandoned ones too.
+CREATE TABLE IF NOT EXISTS public.practice_starts (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    reason text NOT NULL CHECK (length(btrim(reason)) > 0),
-    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
-    admin_note text,
-    requested_at timestamptz NOT NULL DEFAULT now(),
-    handled_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    handled_at timestamptz,
-    CHECK ((status = 'pending') = (handled_at IS NULL))
+    session_key text NOT NULL,
+    started_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS admin_role_requests_one_pending
-    ON public.admin_role_requests (user_id) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS practice_starts_user_day ON public.practice_starts (user_id, started_at);
 
 COMMIT;

@@ -27,7 +27,7 @@ def build_summary(snapshot):
         if not reason and questions and snapshot.get('finished'):
             reason = final.get('reason')
         rows.append({
-            'topic_index': index, 'event_id': topic.get('event_id'),
+            'topic_index': index, 'event_id': topic.get('event_id'), 'type': topic.get('type'),
             'title': topic.get('event', topic.get('type', str(index + 1))),
             'status': 'assessed' if 'assessment' in last else ('not_assessed' if questions else 'not_started'),
             'scores': scores,

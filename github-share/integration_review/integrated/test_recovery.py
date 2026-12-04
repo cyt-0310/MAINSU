@@ -151,7 +151,7 @@ class RecoveryTests(unittest.TestCase):
             return original(*args)
         services.intro_followup = assess
         clock.advance(20)
-        self.assertEqual(session.submit('回答')['question_kind'], 'followup')
+        self.assertEqual(session.submit('一般回答內容')['question_kind'], 'followup')
         self.assertEqual(session.elapsed(), 20)
         self.assertEqual(session.topic_elapsed(), 20)
 

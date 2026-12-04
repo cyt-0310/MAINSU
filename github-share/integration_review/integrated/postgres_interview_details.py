@@ -206,7 +206,7 @@ def save_details(conn, session_id, record, jsonb, portfolio_id):
                 (detail_id(session_id, 'unit', index + 1), session_id, topic['type'], index + 1,
                  milliseconds(topic_end.get('topic_elapsed', progress.get('elapsed'))),
                  sum(q['topic_index'] == index and q['question_kind'] == 'followup' for q in questions),
-                 1 if index == 0 else 2,
+                 1 if topic['type'] == '自我介紹' else 2,
                  any(q['topic_index'] == index and q['question_kind'] == 'restate' for q in questions),
                  'completed' if finished or topic_end else 'active', topic_end.get('reason'),
                  event_id, portfolio_id, topic.get('question_bank_id')),
@@ -215,7 +215,7 @@ def save_details(conn, session_id, record, jsonb, portfolio_id):
         question_id = detail_id(session_id, 'question', number)
         kind = question['question_kind']
         followup = followups.get(number, {})
-        source = 'fixed' if index == 0 else (
+        source = 'fixed' if topics[index]['type'] == '自我介紹' else (
             'question_bank' if topics[index]['type'] == '常見問題' else 'portfolio')
         conn.execute(
             'INSERT INTO public.interview_questions (id,unit_id,sequence_no,question_kind,'
@@ -225,7 +225,7 @@ def save_details(conn, session_id, record, jsonb, portfolio_id):
             '(SELECT event_id FROM public.interview_units WHERE id=%s AND %s),%s) ON CONFLICT (id) DO NOTHING',
             (question_id, detail_id(session_id, 'unit', index + 1), sequence[index],
              'rephrase' if kind == 'restate' else kind, parents[index] if sequence[index] > 1 else None,
-             question['text'], source, topics[index].get('answer_limit', 90 if index == 0 else 120),
+             question['text'], source, topics[index].get('answer_limit', 90 if topics[index]['type'] == '自我介紹' else 120),
              followup.get('follow_up_reason'), followup.get('method') or followup.get('framework'),
              followup.get('targets_outside_portfolio'),
              datetime.fromisoformat(question['asked_at']) if question.get('asked_at') else None,

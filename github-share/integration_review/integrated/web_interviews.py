@@ -16,6 +16,7 @@ from evidence import EvidenceIndex, SentenceEmbedder
 from ai_services import LiveServices
 from report_review import REVIEW_VERSION, question_details, evaluate
 from question_rotation import portfolio_identity, recent_sessions, rotate_questions
+from common_questions import intro_topic, pick_common_topics
 
 LOCK = Lock()
 PROGRESS = {}
@@ -98,7 +99,8 @@ def view(record):
         if 'answer_limit' in pending:
             remaining = max(0, pending['answer_limit'] - elapsed)
         else:
-            remaining = max(0, min((90 if runtime['index'] == 0 else 120) - elapsed,
+            intro = 0 <= runtime['index'] < len(record['snapshot']['topics']) and record['snapshot']['topics'][runtime['index']].get('type') == '自我介紹'
+            remaining = max(0, min((90 if intro else 120) - elapsed,
                                    240 - runtime['active']['elapsed'], 1200 - runtime['elapsed']))
     topics = record['snapshot']['topics']
     index = runtime['index']
@@ -114,9 +116,10 @@ def view(record):
             completed_at = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
             estimated = True
     return {'completedAt': completed_at, 'dateEstimated': estimated, 'id': record['id'], 'target': record['target'], 'mode': record.get('mode'), 'noPortfolio': record.get('noPortfolio', False), 'pending': pending,
-            'remaining': remaining, 'finished': runtime['finished'],
+            'remaining': remaining, 'finished': runtime['finished'], 'practice': bool(record.get('practice')),
             'topicIndex': index, 'topicCount': len(topics), 'topicType': topic.get('type'),
-            'topicTitle': topic.get('title') or (topic.get('event') if index > 0 else None), 'questionNumber': runtime['total_questions'],
+            'topicTypes': [t.get('type') for t in topics],
+            'topicTitle': topic.get('title') or (topic.get('event') if topic.get('type') != '自我介紹' else None), 'questionNumber': runtime['total_questions'],
             'awaitingRetry': runtime['pending_answer'] is not None,
             'answers': answers, 'error': record.get('error'), 'summary': record['snapshot']['summary'], 'reportReview': record.get('report_review')}
 
@@ -140,6 +143,122 @@ def resume_or_start(payload):
                 return info
         return start(payload)
 
+
+def abandon(key):
+    """Give up an unfinished interview: its record is deleted. The point charged when it started is not
+    returned, and that charge stays in point_transactions."""
+    with LOCK:
+        record = load_session(key)
+        if record['snapshot']['runtime']['finished']:
+            raise ValueError('這場面試已經完成，不能放棄。')
+        user = pg.owner.get()
+        if user is not None:
+            pg.delete_interview(user, key)
+        else:
+            file_for(key).unlink(missing_ok=True)
+        return {'id': record['id'], 'deleted': True}
+
+
+def start_new(payload):
+    """「開始新的模擬面試」: always a new session and a new point, even when this school has an unfinished one.
+
+    The request carries a one-time requestId; sending it again (a remount or a retry) returns the same
+    session instead of charging again.
+    """
+    request_id = payload.get('requestId')
+    if not isinstance(request_id, str) or not 8 <= len(request_id) <= 64:
+        raise ValueError('請重新按「開始新的模擬面試」。')
+    with LOCK:
+        for record, _ in session_records(False):
+            if record.get('startRequestId') == request_id and 'snapshot' in record:
+                return view(record)
+        return start_practice(payload) if payload.get('practice') is True else start(payload)
+
+NEW_INTERVIEW_TOPICS = {'自我介紹': 1, '學習歷程': 2, '常見問題': 2}
+
+
+def check_new_interview_topics(topics):
+    """A new interview is exactly 1 self-introduction + 2 portfolio topics + 2 common questions.
+
+    Checked before the point is charged. Interviews started earlier keep their own topics and can still resume.
+    """
+    counts = {kind: sum(t.get('type') == kind for t in topics) for kind in NEW_INTERVIEW_TOPICS}
+    if counts['學習歷程'] < NEW_INTERVIEW_TOPICS['學習歷程']:
+        raise ValueError(f"這份備審只找到 {counts['學習歷程']} 個可以提問的主題，新的面試需要 2 個備審主題。"
+                         '請按「重新分析原檔」或補充備審資料後再試。本次沒有扣點。')
+    if counts != NEW_INTERVIEW_TOPICS or len(topics) != sum(NEW_INTERVIEW_TOPICS.values()):
+        raise ValueError('面試題目準備不完整（需要自我介紹 1 題、備審主題 2 個、常見題庫 2 題），請稍後再試。本次沒有扣點。')
+
+
+PRACTICE_QUESTIONS = 3
+FREE_PRACTICE_PER_DAY = 3
+practice_schema_ready = False
+
+
+def ensure_practice_schema():
+    """public.practice_starts: one row per question bank practice started. Rows stay when a practice is
+    given up, so an abandoned practice still counts toward the free plan's daily limit."""
+    global practice_schema_ready
+    if practice_schema_ready:
+        return
+    with pg.connect() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('mainsu:practice-starts-schema', 0))")
+        conn.execute('CREATE TABLE IF NOT EXISTS public.practice_starts ('
+                     ' id uuid PRIMARY KEY DEFAULT gen_random_uuid(),'
+                     ' user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,'
+                     ' session_key text NOT NULL,'
+                     ' started_at timestamptz NOT NULL DEFAULT now())')
+        conn.execute('CREATE INDEX IF NOT EXISTS practice_starts_user_day ON public.practice_starts (user_id, started_at)')
+    practice_schema_ready = True
+
+
+def practice_quota():
+    """Question bank practice: free plan 3 sessions a day (Taiwan time), paid plan unlimited; never costs points."""
+    user = pg.owner.get()
+    if user is None:
+        return {'limit': None, 'used': 0, 'remaining': None}
+    ensure_practice_schema()
+    with pg.connect() as conn:
+        row = conn.execute(
+            "SELECT u.plan_tier, u.is_admin, (SELECT count(*) FROM public.practice_starts p WHERE p.user_id=u.id "
+            "AND p.started_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei')) AS used "
+            'FROM public.users u WHERE u.id=%s', (UUID(str(user)),)).fetchone()
+    if row['plan_tier'] == 'paid' or row['is_admin']:
+        return {'limit': None, 'used': row['used'], 'remaining': None}
+    return {'limit': FREE_PRACTICE_PER_DAY, 'used': row['used'],
+            'remaining': max(0, FREE_PRACTICE_PER_DAY - row['used'])}
+
+
+def start_practice(payload):
+    """Question bank practice: self-introduction + 3 common questions for the chosen school; no portfolio, no points."""
+    target = {'school': clean_target(payload.get('school')), 'department': clean_target(payload.get('department'))}
+    mode = payload.get('mode', 'voice')
+    if mode not in ('voice', 'text'):
+        raise ValueError('面試模式不正確。')
+    quota = practice_quota()
+    if quota['remaining'] == 0:
+        raise ValueError(f"免費版每天可以練習 {FREE_PRACTICE_PER_DAY} 次題庫，今天的次數已經用完，明天再來練習吧。")
+    recent = [record for record, _ in session_records(None) if record.get('practice')][:5]
+    # Self-introduction first, as in the full interview, then the common questions.
+    topics = [intro_topic(target['department'])] + pick_common_topics(target['department'], recent, count=PRACTICE_QUESTIONS)
+    session = InterviewSession(topics, None)
+    session.start()
+    request_id = payload.get('requestId') if isinstance(payload.get('requestId'), str) else None
+    record = {'id': str(uuid4()), 'startRequestId': request_id, 'practice': True, 'target': target, 'mode': mode,
+              'noPortfolio': False, 'portfolioIdentity': None, 'createdAt': datetime.now(timezone.utc).isoformat(),
+              'answers': [], 'snapshot': session.snapshot()}
+    user = pg.owner.get()
+    if user is None:
+        save_session(record)
+        return view(record)
+    # The start is recorded with the session, in one transaction; giving the practice up later keeps the row.
+    with pg.connect() as conn:
+        conn.execute('INSERT INTO public.practice_starts (user_id, session_key) VALUES (%s,%s)',
+                     (UUID(str(user)), record['id']))
+        pg.save_interview(conn, user, record)
+    return view(record)
+
+
 def start(payload):
     target = {'school': clean_target(payload.get('school')), 'department': clean_target(payload.get('department'))}
     directory = path_for(school_id(**target))
@@ -156,9 +275,13 @@ def start(payload):
     identity = portfolio_identity(directory)
     recent = recent_sessions(session_records(), target, identity, lambda t: path_for(school_id(**t)))
     topics = rotate_questions(topics, recent, target['department'])
+    # Paid flow: self-introduction, the portfolio topics, then two common question bank topics.
+    topics = topics + pick_common_topics(target['department'], recent)
+    check_new_interview_topics(topics)
     session = InterviewSession(topics, None)
     session.start()
-    record = {'id': str(uuid4()), 'target': target, 'mode': mode, 'noPortfolio': no_portfolio, 'portfolioIdentity': identity, 'createdAt': datetime.now(timezone.utc).isoformat(), 'answers': [], 'snapshot': session.snapshot()}
+    request_id = payload.get('requestId') if isinstance(payload.get('requestId'), str) else None
+    record = {'id': str(uuid4()), 'startRequestId': request_id, 'target': target, 'mode': mode, 'noPortfolio': no_portfolio, 'portfolioIdentity': identity, 'createdAt': datetime.now(timezone.utc).isoformat(), 'answers': [], 'snapshot': session.snapshot()}
     user = pg.owner.get()
     if user is None:
         save_session(record)
@@ -227,7 +350,7 @@ def turn(key, payload):
             with retry_progress(lambda event: PROGRESS.__setitem__(path, event)):
                 # Silence and placeholders can be handled without loading the model or evidence index.
                 if not no_content_reason(session.pending_answer['answer']):
-                    session.services = services(None if record.get('noPortfolio') else folder)
+                    session.services = services(None if record.get('noPortfolio') or record.get('practice') else folder)
                 session.process_answer()
         except Exception as exc:
             record['snapshot'] = session.snapshot()
@@ -257,7 +380,11 @@ async def endpoint(request):
             return response(view(record))
         payload = await request.json()
         if 'session_id' in request.path_params:
+            if request.url.path.rstrip('/').endswith('/abandon'):
+                return response(await run_in_threadpool(abandon, request.path_params['session_id']))
             return response(await run_in_threadpool(turn, request.path_params['session_id'], payload))
+        if payload.get('new') is True:
+            return response(await run_in_threadpool(start_new, payload))
         return response(await run_in_threadpool(resume_or_start, payload))
     except (ValueError, FileNotFoundError) as exc:
         return response({'error': str(exc)}, 400)
@@ -266,7 +393,7 @@ async def endpoint(request):
 
 async def active_endpoint(request):
     sessions = await run_in_threadpool(saved_sessions, False)
-    return response([{k: info[k] for k in ('id','target','mode','topicIndex','topicCount','topicType','questionNumber','awaitingRetry')}
+    return response([{k: info[k] for k in ('id','target','mode','practice','topicIndex','topicCount','topicType','questionNumber','awaitingRetry')}
                      for info in sessions if not info.get('noPortfolio')])
 
 
@@ -350,10 +477,16 @@ async def review_endpoint(request):
         return response({'error': f'AI 評分尚未完成（{detail}），已保留原始報告及成功評分的題目。'}, 503)
 
 
+async def practice_quota_endpoint(request):
+    return response(await run_in_threadpool(practice_quota))
+
+
 routes = [Route('/api/voice-interviews', endpoint, methods=['POST']),
+          Route('/api/practice-quota', practice_quota_endpoint, methods=['GET']),
           Route('/api/voice-interviews/history', history_endpoint, methods=['GET']),
           Route('/api/voice-interviews/free-report', free_report_endpoint, methods=['POST']),
           Route('/api/voice-interviews/active', active_endpoint, methods=['GET']),
           Route('/api/voice-interviews/{session_id}/review', review_endpoint, methods=['POST']),
+          Route('/api/voice-interviews/{session_id}/abandon', endpoint, methods=['POST']),
           Route('/api/voice-interviews/{session_id}/progress', progress_endpoint, methods=['GET']),
           Route('/api/voice-interviews/{session_id}', endpoint, methods=['GET', 'POST'])]

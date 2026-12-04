@@ -4311,16 +4311,88 @@ details[open]>summary>.followup-arrow { transform:rotate(180deg); }
 .plans-preview-grid b{color:var(--primary);font-size:22px;}
 .plans-preview-grid small{color:var(--muted);line-height:1.6;}
 
-/* Settings: apply to become an administrator */
-.admin-apply{margin-top:18px;}
-.admin-apply textarea{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:10px;resize:vertical;font:inherit;line-height:1.6;}
-.admin-apply-status{padding:12px 14px;border-radius:10px;line-height:1.7;margin-bottom:12px;}
-.admin-apply-status small{color:var(--muted);}
-.admin-apply-status.pending{background:#fff7e8;color:#8a5a00;}
-.admin-apply-status.ok{background:#eaf8ef;color:#1d6b3a;}
-.admin-apply-status.rejected{background:#f5f3f7;color:#5b5466;}
 
 /* Paid plan renewal */
 .renewal-modal ul{padding-left:20px;list-style:disc;color:#4b3340;line-height:1.7;display:flex;flex-direction:column;gap:6px;}
 .renewal-modal b{color:var(--ink);}
 .renewal-pending{background:#fff7e8;color:#8a5a00;border-radius:12px;padding:12px 16px;margin-bottom:16px;line-height:1.7;}
+
+/* Interview mode tag in the history list */
+.history-mode{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;vertical-align:middle;}
+.history-mode.voice{background:#f3eafd;color:#6b3fb0;}
+.history-mode.text{background:#e8f1fb;color:#2f5f97;}
+
+/* Free plan: greyed-out paid page */
+.locked-feature{position:relative;min-height:420px;border-radius:20px;overflow:hidden;}
+.locked-feature-content{filter:grayscale(1);opacity:.45;pointer-events:none;user-select:none;}
+.locked-feature-cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;border:none;background:#8a7f8d33;backdrop-filter:blur(1.5px);cursor:pointer;color:var(--ink);font:inherit;}
+.locked-feature-cover:hover{background:#8a7f8d47;}
+.locked-feature-cover:focus-visible{outline:3px solid var(--primary);outline-offset:-3px;}
+.locked-feature-cover strong{font-size:18px;}
+.locked-feature-cover small{color:#5b5466;}
+.locked-feature-badge{display:grid;place-items:center;width:52px;height:52px;border-radius:16px;background:white;color:var(--primary);box-shadow:0 6px 18px #3a18261f;}
+
+/* Report: score of each topic */
+.topic-score-list{display:flex;flex-direction:column;gap:10px;margin-bottom:18px;}
+.topic-score-list h3{font-size:15px;color:var(--ink);margin:0;}
+.topic-score-row{display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center;}
+.topic-score-row .progress,.topic-score-row>div:last-child{grid-column:1 / -1;}
+.topic-score-title{display:flex;flex-direction:column;}
+.topic-score-title b{color:var(--ink);font-size:14px;}
+.topic-score-title small{color:var(--muted);font-size:12px;}
+
+/* Prepare page: unfinished interview of the same school is kept */
+.interview-cost-note{display:block;flex-basis:100%;margin-top:6px;font-size:13px;color:var(--muted);}
+
+/* Unfinished interviews: give one up */
+.resume-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end;}
+.resume-abandon{border:1px solid #e1d2dc;background:white;color:#9b3b55;border-radius:10px;padding:10px 14px;font-weight:600;cursor:pointer;}
+.resume-abandon:hover{background:#fff4f6;}
+
+/* Prepare page: full interview or question bank practice */
+.interview-kind-switch{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px;}
+.interview-kind-switch button{display:flex;flex-direction:column;gap:4px;text-align:left;padding:14px 16px;border:1px solid var(--border);border-radius:14px;background:white;cursor:pointer;}
+.interview-kind-switch button strong{color:var(--ink);font-size:16px;}
+.interview-kind-switch button small{color:var(--muted);font-size:13px;line-height:1.5;}
+.interview-kind-switch button[aria-pressed="true"]{border-color:var(--primary);background:#fff4f8;box-shadow:0 0 0 2px #f6c4d6 inset;}
+@media (max-width:700px){.interview-kind-switch{grid-template-columns:1fr;}}
+.history-mode.practice{background:#e9f6ee;color:#2a7046;}
+
+/* Question bank practice report (not scored) */
+.practice-summary{padding:22px 24px;margin-bottom:16px;}
+.practice-summary-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px;}
+.practice-summary-stats>div{display:flex;flex-direction:column;gap:4px;padding:12px 16px;border-radius:12px;background:#fbf6f9;}
+.practice-summary-stats small{color:var(--muted);font-size:13px;}
+.practice-summary-stats strong{color:var(--ink);font-size:17px;}
+.practice-summary-note{display:flex;align-items:center;gap:10px;margin:0;color:#5d4752;font-size:14px;line-height:1.7;}
+.practice-status{margin:10px 0 0;font-size:14px;color:var(--muted);}
+.practice-status.failed{color:#b23a5a;display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.practice-upgrade{margin:12px 0 0;padding:10px 14px;border-radius:10px;background:#f6f0fb;color:#5b4a6b;font-size:14px;}
+.practice-upgrade button{border:none;background:none;color:var(--primary);font-weight:700;cursor:pointer;padding:0 4px;}
+.practice-topics{display:flex;flex-direction:column;gap:16px;}
+.practice-topic{padding:22px 24px;}
+.practice-topic-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:start;margin-bottom:16px;}
+.practice-topic-number{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:#fdeaf2;color:var(--primary);font-weight:800;font-size:15px;}
+.practice-topic-title small{display:block;color:var(--primary);font-weight:700;font-size:13px;margin-bottom:4px;}
+.practice-topic-title h3{font-size:17px;line-height:1.6;color:var(--ink);margin:0;}
+.practice-metrics{display:flex;gap:10px;}
+.practice-metric{display:flex;flex-direction:column;gap:4px;min-width:96px;padding:8px 12px;border-radius:12px;background:#faf6fb;border:1px solid #f0e6f1;}
+.practice-metric span{font-size:12px;color:var(--muted);}
+.practice-metric strong{font-size:20px;color:var(--ink);line-height:1.2;}
+.practice-metric .progress{height:5px;}
+.practice-timeline{list-style:none;margin:0;padding:0 0 0 14px;border-left:2px solid #f3e3ea;display:flex;flex-direction:column;gap:16px;}
+.practice-timeline li{position:relative;padding-left:14px;}
+.practice-timeline li::before{content:"";position:absolute;left:-21px;top:5px;width:12px;height:12px;border-radius:50%;background:var(--primary);box-shadow:0 0 0 3px #fff;}
+.practice-timeline li.followup::before{background:#b98ad8;}
+.practice-turn-label span{display:inline-block;font-size:12px;font-weight:700;color:var(--primary);background:#fdeaf2;border-radius:999px;padding:2px 10px;}
+.practice-timeline li.followup .practice-turn-label span{color:#7b4fa6;background:#f1e8fa;}
+.practice-turn-label p{margin:6px 0 0;font-size:14px;color:#5b4a6b;line-height:1.6;}
+.practice-answer{margin:8px 0 0;padding:12px 14px;border-radius:10px;background:#f8f5fa;border:1px solid #ece5f1;font-size:15px;line-height:1.8;color:#34273c;white-space:pre-wrap;overflow-wrap:anywhere;}
+.practice-advice{display:flex;gap:10px;margin:8px 0 0;padding:10px 14px;border-radius:10px;background:#fff8ec;border:1px solid #f6e3c4;line-height:1.7;font-size:14px;color:#5a4320;}
+.practice-advice b{flex:none;color:#a46a12;}
+.practice-unscored{font-size:16px !important;color:var(--muted) !important;}
+@media (max-width:760px){
+  .practice-summary-stats{grid-template-columns:1fr;}
+  .practice-topic-head{grid-template-columns:auto minmax(0,1fr);}
+  .practice-metrics{grid-column:1 / -1;}
+}

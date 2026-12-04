@@ -98,14 +98,14 @@ class SessionTests(unittest.TestCase):
 
     def test_exact_point_four_allows_followup(self):
         s, _ = self.make(Services([.7, .4]))
-        s.submit('自介')
+        s.submit('自介回答內容')
         event = s.submit('學習歷程回答')
         self.assertEqual(event['question_kind'], 'followup')
         self.assertEqual(s.total_questions, 3)
 
     def test_recovered_restatement_can_followup(self):
         s, _ = self.make(Services([.7, .1, .6]))
-        s.submit('自介')
+        s.submit('自介回答內容')
         self.assertEqual(s.submit('第一個回答')['question_kind'], 'restate')
         self.assertEqual(s.submit('補充回答')['question_kind'], 'followup')
         self.assertEqual(s.total_questions, 3)
@@ -129,24 +129,24 @@ class SessionTests(unittest.TestCase):
     def test_general_two_followups_and_topic_reset(self):
         services = Services()
         s, _ = self.make(services)
-        s.submit('自介')
+        s.submit('自介回答內容')
         self.assertEqual(s.submit('主問回答')['question_kind'], 'followup')
         self.assertEqual(s.submit('追問一回答')['question_kind'], 'followup')
         self.assertEqual(s.submit('追問二回答')['topic_index'], 2)
         self.assertEqual(services.questions, ['問題0', '問題1', '請具體說明你的行動？', '請具體說明你的行動？'])
-        self.assertEqual(services.relevance_answers, ['自介', *[answer for _, answer in services.histories[-1]]])
+        self.assertEqual(services.relevance_answers, ['自介回答內容', *[answer for _, answer in services.histories[-1]]])
 
     def timed_general(self):
         services = TimedServices()
         session, clock = self.make(services)
         services.clock = clock
-        session.submit('自介')
+        session.submit('自介回答內容')
         return session, clock, services
 
     def test_under_sixty_seconds_skips_generation_without_using_followup(self):
         s, clock, services = self.timed_general()
         clock.advance(181)
-        event = s.submit('回答')
+        event = s.submit('一般回答內容')
         self.assertEqual(event['topic_index'], 2)
         self.assertEqual(services.followup_calls, 0)
         end = [e for e in s.log if e['kind'] == 'topic_end' and e['topic_index'] == 1][-1]
@@ -157,14 +157,14 @@ class SessionTests(unittest.TestCase):
     def test_exactly_sixty_seconds_allows_followup(self):
         s, clock, services = self.timed_general()
         clock.advance(180)
-        self.assertEqual(s.submit('回答')['question_kind'], 'followup')
+        self.assertEqual(s.submit('一般回答內容')['question_kind'], 'followup')
         self.assertEqual(services.followup_calls, 1)
         self.assertEqual(s.remaining_answer_seconds(), 120)
 
     def test_final_question_grants_full_time_and_assesses_answer(self):
         s, clock, services = self.timed_general()
         s.started = -1140
-        question = s.submit('回答')
+        question = s.submit('一般回答內容')
         self.assertTrue(question['final'])
         self.assertEqual(s.remaining_answer_seconds(), 120)
         resumed = InterviewSession.restore(s.snapshot(), services, clock)
@@ -208,7 +208,7 @@ class SessionTests(unittest.TestCase):
         s, clock, services = self.timed_general()
         clock.advance(170)
         services.latency = 11
-        event = s.submit('回答')
+        event = s.submit('一般回答內容')
         self.assertEqual(event['topic_index'], 2)
         self.assertEqual(services.followup_calls, 1)
         self.assertEqual(s.total_questions, 3)
@@ -229,7 +229,7 @@ class SessionTests(unittest.TestCase):
         clock.advance(1141)
         s.active['started'] = clock()
         s.pending['asked_at'] = clock()
-        self.assertEqual(s.submit('回答')['kind'], 'finished')
+        self.assertEqual(s.submit('一般回答內容')['kind'], 'finished')
         self.assertEqual(services.followup_calls, 0)
         self.assertIn('全場剩餘時間不足 60 秒', s.log[-1]['reason'])
 
@@ -240,13 +240,13 @@ class SessionTests(unittest.TestCase):
     def test_global_time_precedes_restate(self):
         s, clock = self.make(Services([.1]))
         clock.advance(1200)
-        self.assertEqual(s.submit('回答')['kind'], 'finished')
+        self.assertEqual(s.submit('一般回答內容')['kind'], 'finished')
         self.assertEqual(s.total_questions, 1)
 
     def test_fifteenth_question_has_no_restatement(self):
         s, _ = self.make(Services([.1]))
         s.total_questions = 15
-        self.assertEqual(s.submit('回答')['kind'], 'finished')
+        self.assertEqual(s.submit('一般回答內容')['kind'], 'finished')
 
     def test_topic_timeout_and_empty_answer_timeout(self):
         s, clock = self.make(Services())

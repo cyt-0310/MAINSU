@@ -47,6 +47,10 @@ def choose(user_id, body):
             raise LookupError
         if user['is_admin'] or user['plan_tier'] != 'paid' or user['point_balance'] > 0:
             raise ValueError('目前的方案不需要這個選擇，請重新整理頁面。')
+        # Asked only after every unfinished interview is completed or given up (as listed on the dashboard).
+        if conn.execute("SELECT 1 FROM public.interview_sessions WHERE user_id=%s AND status<>'completed' "
+                        "AND mode='personalized' AND web_record IS NOT NULL LIMIT 1", (user_id,)).fetchone():
+            raise ValueError('你還有未完成的面試，請先完成或放棄後再選擇。')
         if renew:
             conn.execute('UPDATE public.users SET topup_requested_at=now() WHERE id=%s', (user_id,))
             notify_admins(conn, 'topup_request', f"{user['display_name'] or user['email']} 申請續購點數",

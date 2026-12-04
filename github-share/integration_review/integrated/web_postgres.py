@@ -116,7 +116,8 @@ def save_interview(conn, user_id, record, updated_at=None, *, import_only=False)
             'WHERE a.user_id=%s AND d.school_name=%s AND d.department_name=%s',
             (user_id, target['school'], target['department']),
         ).fetchone()['id']
-        mode = 'free' if not snapshot or record.get('noPortfolio') else 'personalized'
+        # Question bank practice has no portfolio, like the free practice.
+        mode = 'free' if not snapshot or record.get('noPortfolio') or record.get('practice') else 'personalized'
         portfolio_id = None
         if mode == 'personalized':
             identity = record.get('portfolioIdentity')
@@ -143,6 +144,38 @@ def save_interview(conn, user_id, record, updated_at=None, *, import_only=False)
     if result.rowcount != 1:
         raise ValueError('面試紀錄識別碼已被使用。')
     save_details(conn, session_id, record, jsonb, portfolio_id)
+
+
+def delete_interview(user_id, key):
+    """Delete one unfinished interview of this account and everything recorded for it, in one transaction.
+
+    point_transactions is not touched: the point charged when the interview started stays charged.
+    """
+    with connect() as conn:
+        # Older interviews have IDs that are not UUIDs, so look the row up by the ID stored in the record.
+        row = conn.execute("SELECT id, status FROM public.interview_sessions WHERE user_id=%s AND web_record->>'id'=%s "
+                           'FOR UPDATE', (user_id, key)).fetchone()
+        if row is None:
+            raise FileNotFoundError(key)
+        session = row['id']
+        if row['status'] == 'completed':
+            raise ValueError('這場面試已經完成，不能放棄。')
+        units = 'SELECT id FROM public.interview_units WHERE session_id=%s'
+        questions = f'SELECT id FROM public.interview_questions WHERE unit_id IN ({units})'
+        answers = f'SELECT id FROM public.answers WHERE question_id IN ({questions})'
+        evaluations = (f'SELECT id FROM public.evaluations WHERE unit_id IN ({units}) OR answer_id IN ({answers}) '
+                       f'OR compared_question_id IN ({questions})')
+        conn.execute('UPDATE public.interview_sessions SET pending_answer_id=NULL, current_unit_id=NULL WHERE id=%s', (session,))
+        for table in ('completeness_items', 'consistency_findings'):
+            conn.execute(f'DELETE FROM public.{table} WHERE evaluation_id IN ({evaluations})', (session,) * 3)
+        conn.execute(f'DELETE FROM public.evaluations WHERE id IN ({evaluations})', (session,) * 3)
+        conn.execute(f'DELETE FROM public.speech_metrics WHERE answer_id IN ({answers})', (session,))
+        conn.execute(f'DELETE FROM public.answers WHERE id IN ({answers})', (session,))
+        conn.execute(f'DELETE FROM public.interview_questions WHERE unit_id IN ({units})', (session,))
+        conn.execute('DELETE FROM public.reports WHERE session_id=%s', (session,))
+        conn.execute('DELETE FROM public.free_usage_records WHERE session_id=%s', (session,))
+        conn.execute('DELETE FROM public.interview_units WHERE session_id=%s', (session,))
+        conn.execute('DELETE FROM public.interview_sessions WHERE id=%s AND user_id=%s', (session, user_id))
 
 
 def load_interview(user_id, key):

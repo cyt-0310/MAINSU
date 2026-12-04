@@ -14,6 +14,19 @@ class AnswerContentTests(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.assertIsNotNone(no_content_reason(answer))
 
+    def test_one_or_two_characters_and_microphone_checks(self):
+        # Real replies that the relevance models scored as on-topic.
+        for answer in ('嗨', '1', '對啊', '忘了', 'ok', '喂喂喂，我聽到嗎？有聽到嗎？ Doha Dou。 你知道我是誰嗎？',
+                       '老師聽得到我嗎？', '有聲音嗎', '麥克風有開嗎？', '收得到音嗎'):
+            with self.subTest(answer=answer):
+                self.assertIsNotNone(no_content_reason(answer))
+
+    def test_short_real_answers_and_microphone_statements_are_kept(self):
+        for answer in ('如何讓幹部能更快速的核對名單', '我負責音控和麥克風', '我聽到同學的建議後調整排練時間',
+                       '聽得到嗎？我是王小明，我想就讀資訊管理學系，因為高中時我做過社團報名系統。'):
+            with self.subTest(answer=answer):
+                self.assertIsNone(no_content_reason(answer))
+
     def test_short_honest_or_off_topic_answers_go_to_relevance(self):
         for answer in ('SUM', '我負責收社費', '不知道', '我不會使用公式',
                        '今天晚餐吃麵', '測試回答範例：我使用 SUM 加總社費。',
@@ -57,10 +70,10 @@ class AnswerContentTests(unittest.TestCase):
         session.start()
         clock.advance(71)
 
-        event = session.submit('1')
+        event = session.submit('今天晚餐吃麵')
         self.assertEqual((event['question_kind'], event['text']), ('restate', '問題0'))
         self.assertEqual(session.total_questions, 1)
-        services.relevance.assert_called_once_with('問題0', '1')
+        services.relevance.assert_called_once_with('問題0', '今天晚餐吃麵')
         services.intro_followup.assert_not_called()
 
         answer = '我曾主動帶領團隊'

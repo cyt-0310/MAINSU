@@ -103,6 +103,10 @@ def question_details(record):
 def evaluate(record, previous=None, checkpoint=None):
     rows = question_details(record)
     answers = record['answers']
+    topics = record.get('snapshot', {}).get('topics', [])
+    def common(row):
+        index = row.get('topicIndex')
+        return isinstance(index, int) and 0 <= index < len(topics) and topics[index].get('type') == '常見問題'
     inputs = []
     reviews = {q['number']: q for q in (previous or {}).get('questions', [])}
     for i, answer in enumerate(answers):
@@ -114,7 +118,8 @@ def evaluate(record, previous=None, checkpoint=None):
             continue
         evidence = [{'text': c.get('text', ''), 'page': c.get('page')} for c in row.get('evidence', [])]
         inputs.append({'number': i+1, 'question': answer['question'], 'answer': answer['text'], 'gaps': row.get('gaps', []),
-                       'evidence': evidence, 'recognition_warning': (answer.get('metrics') or {}).get('recognitionWarning')})
+                       'evidence': evidence, 'recognition_warning': (answer.get('metrics') or {}).get('recognitionWarning'),
+                       'common': common(row)})
     # Small batches improve structured-output reliability and keep partial results on failure.
     for offset in range(0, len(inputs), 3):
         batch = inputs[offset:offset+3]
@@ -140,13 +145,14 @@ def evaluate(record, previous=None, checkpoint=None):
                        and contains_quote(review.answer_quote, item['answer'])
                        and any(contains_quote(review.consistency_quote, c['text']) for c in item['evidence']))
             differences = []
-            if review.consistency_status == 'confirmed' and not item['recognition_warning'] and not record.get('noPortfolio'):
+            if review.consistency_status == 'confirmed' and not item['recognition_warning'] and not record.get('noPortfolio') and not item['common']:
                 for difference in review.differences:
                     if (contains_quote(difference.answer_quote, item['answer'])
                             and any(contains_quote(difference.portfolio_quote, c['text']) for c in item['evidence'])
                             and normalized(difference.answer_quote) != normalized(difference.portfolio_quote)):
                         differences.append({**difference.model_dump(), 'deduction': DEDUCTIONS[difference.severity]})
-            status = ('not_applicable' if record.get('noPortfolio') else 'confirmed' if differences else
+            matched = matched and not item['common']
+            status = ('not_applicable' if record.get('noPortfolio') or item['common'] else 'confirmed' if differences else
                       'matched' if matched else 'not_applicable' if review.consistency_status == 'not_applicable' else 'pending')
             reviews[item['number']] = {'number': item['number'], 'relevance': review.relevance,
                 'consistency': 100 if status == 'matched' else None, 'consistencyStatus': status, 'differences': differences,

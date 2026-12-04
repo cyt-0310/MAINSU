@@ -12,10 +12,20 @@ from interview_gap_detection.config import MIN_FOLLOWUP_REMAINING_SECONDS
 
 class InterviewSession:
     def __init__(self, topics, services, clock=time.monotonic):
-        if not 2 <= len(topics) <= 3:
-            raise ValueError('Require intro and 1-2 portfolio event topics')
-        if topics[0]['type'] != '自我介紹' or any(t['type'] not in ('學習歷程', '常見問題') for t in topics[1:]):
-            raise ValueError('Only intro and portfolio events are allowed')
+        # Full interview: self-introduction, 1-2 portfolio topics, then up to 2 common question bank topics.
+        # Question bank practice: self-introduction, then 1-3 common question bank topics.
+        practice = (len(topics) >= 2 and topics[0]['type'] == '自我介紹'
+                    and all(t['type'] == '常見問題' for t in topics[1:]))
+        if practice:
+            if len(topics) > 4:
+                raise ValueError('Practice has a self-introduction and at most 3 common questions')
+        else:
+            kinds = [t['type'] for t in topics[1:]]
+            portfolio = kinds.count('學習歷程')
+            if not topics or topics[0]['type'] != '自我介紹' or any(k not in ('學習歷程', '常見問題') for k in kinds):
+                raise ValueError('Only intro, portfolio events and common questions are allowed')
+            if not 1 <= portfolio <= 2 or len(kinds) - portfolio > 2 or kinds[:portfolio] != ['學習歷程'] * portfolio:
+                raise ValueError('Require intro, 1-2 portfolio event topics, then up to 2 common questions')
         self.topics, self.services, self.clock = topics, services, clock
         self.started = clock()
         self.index = -1
@@ -44,7 +54,7 @@ class InterviewSession:
         if not isinstance(answer, str):
             raise ValueError('請輸入文字回答')
         age = self.clock() - self.pending['asked_at']
-        self.pending_answer = {'answer': answer, 'timed_out': timed_out or age >= (90 if self.index == 0 else 120),
+        self.pending_answer = {'answer': answer, 'timed_out': timed_out or age >= (90 if self._intro_topic() else 120),
                                'answer_elapsed': age}
         self._queued_at = self.clock()
 
@@ -134,7 +144,7 @@ class InterviewSession:
     def _ask(self, text, kind):
         if kind != 'restate':
             self.total_questions += 1
-        answer_limit = 90 if self.index == 0 else 120
+        answer_limit = 90 if self._intro_topic() else 120
         final = self.total_questions >= 15 or 1200 - self.elapsed() < answer_limit
         self.pending = {'kind': 'question', 'question_kind': kind, 'text': text,
                         'topic_index': self.index, 'asked_at': self.clock(),
@@ -142,6 +152,9 @@ class InterviewSession:
         self._log('question', question_kind=kind, text=text, topic_index=self.index,
                   total_questions=self.total_questions, asked_at=datetime.now(timezone.utc).isoformat())
         return self.pending
+
+    def _intro_topic(self):
+        return 0 <= self.index < len(self.topics) and self.topics[self.index]['type'] == '自我介紹'
 
     def start(self):
         if self.active is not None or self.finished:
@@ -153,7 +166,7 @@ class InterviewSession:
             return 0
         if 'answer_limit' in self.pending:
             return max(0, self.pending['answer_limit'] - (self.clock() - self.pending['asked_at']))
-        limit = 90 if self.index == 0 else 120
+        limit = 90 if self._intro_topic() else 120
         return max(0, min(limit - (self.clock()-self.pending['asked_at']),
                           240-self.topic_elapsed(), 1200-self.elapsed()))
 
@@ -219,14 +232,14 @@ class InterviewSession:
             if final:
                 return self._finish('最後一題作答已完成')
             return self._restate('未實質作答，且本場重述機會已用完')
-        if self.index == 0 and final:
+        if self._intro_topic() and final:
             return self._finish('最後一題作答已完成')
         relevance = self.services.relevance(self.pending['text'], answer)
         score = relevance['relevance_score']
         if not isinstance(score, (int, float)) or not math.isfinite(score):
             raise ValueError('Invalid relevance score')
         relevance_status = '切題' if score >= .6 else ('可能離題' if score >= .4 else '離題')
-        if self.index == 0:
+        if self._intro_topic():
             self._log('analysis', topic_index=self.index, relevance=relevance,
                       relevance_scope='current_question', relevance_status=relevance_status)
             if score < .4:
@@ -258,7 +271,7 @@ class InterviewSession:
         if time_end is not None:
             return time_end
         followup = self.services.followup(topic, self.active['qa_history'], gap, False)
-        if followup['targets_outside_portfolio']:
+        if followup['targets_outside_portfolio'] and topic['type'] != '常見問題':
             return self._end_topic('生成追問不符合備審外內容限制')
         # Model latency counts toward topic and overall clocks.
         if self.elapsed() >= 1200:

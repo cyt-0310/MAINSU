@@ -1,4 +1,10 @@
 BEGIN;
+
+-- Show times in Taiwan time (UTC+8) in the Neon console and in queries. Stored values are unchanged;
+-- the web app does not depend on this setting. Applies to new connections.
+DO $$ BEGIN
+    EXECUTE format('ALTER DATABASE %I SET timezone TO %L', current_database(), 'Asia/Taipei');
+END $$;
 SELECT pg_advisory_xact_lock(hashtextextended('mainsu:deletion-schema', 0));
 
 -- Account plan is independent of remaining interview points.

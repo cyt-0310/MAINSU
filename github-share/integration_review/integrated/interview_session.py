@@ -26,6 +26,8 @@ class InterviewSession:
                 raise ValueError('Only intro, portfolio events and common questions are allowed')
             if not 1 <= portfolio <= 2 or len(kinds) - portfolio > 2 or kinds[:portfolio] != ['學習歷程'] * portfolio:
                 raise ValueError('Require intro, 1-2 portfolio event topics, then up to 2 common questions')
+        self.practice = practice
+        self.duration_limit = 900 if practice else 1200
         self.topics, self.services, self.clock = topics, services, clock
         self.started = clock()
         self.index = -1
@@ -37,6 +39,7 @@ class InterviewSession:
         self.pending = None
         self.pending_answer = None
         self._queued_at = None
+        self.recent_practice_questions = ()
 
     def exclude_time(self, seconds):
         self.started += seconds
@@ -132,7 +135,7 @@ class InterviewSession:
         return self._next_topic()
 
     def _next_topic(self):
-        if 1200 - self.elapsed() < MIN_FOLLOWUP_REMAINING_SECONDS or self.total_questions >= 15:
+        if self.duration_limit - self.elapsed() < MIN_FOLLOWUP_REMAINING_SECONDS or self.total_questions >= 15:
             return self._finish('全場剩餘時間不足或題數達上限')
         self.index += 1
         if self.index >= len(self.topics):
@@ -145,7 +148,7 @@ class InterviewSession:
         if kind != 'restate':
             self.total_questions += 1
         answer_limit = 90 if self._intro_topic() else 120
-        final = self.total_questions >= 15 or 1200 - self.elapsed() < answer_limit
+        final = self.total_questions >= 15 or self.duration_limit - self.elapsed() < answer_limit
         self.pending = {'kind': 'question', 'question_kind': kind, 'text': text,
                         'topic_index': self.index, 'asked_at': self.clock(),
                         'answer_limit': answer_limit, 'final': final}
@@ -165,15 +168,16 @@ class InterviewSession:
         if self.finished or self.pending is None:
             return 0
         if 'answer_limit' in self.pending:
-            return max(0, self.pending['answer_limit'] - (self.clock() - self.pending['asked_at']))
+            remaining = self.pending['answer_limit'] - (self.clock() - self.pending['asked_at'])
+            return max(0, remaining)
         limit = 90 if self._intro_topic() else 120
         return max(0, min(limit - (self.clock()-self.pending['asked_at']),
-                          240-self.topic_elapsed(), 1200-self.elapsed()))
+                          240-self.topic_elapsed(), self.duration_limit-self.elapsed()))
 
     def _followup_time_guard(self):
         """Reserve an answer window before generation and again before asking."""
         minimum = MIN_FOLLOWUP_REMAINING_SECONDS
-        if 1200 - self.elapsed() < minimum:
+        if self.duration_limit - self.elapsed() < minimum:
             reason = f'全場剩餘時間不足 {minimum} 秒，不再追問'
             self._log('topic_end', topic_index=self.index, reason=reason,
                       followups=self.active['followups'], details=self.active['details'])
@@ -206,14 +210,38 @@ class InterviewSession:
             return self._end_topic('自介沒有可追問的備審外重要內容')
         return self._ask_followup(followup)
 
+    def _asked_questions(self):
+        return [event['text'] for event in self.log if event['kind'] == 'question']
+
     def _ask_followup(self, followup):
         time_end = self._followup_time_guard()
         if time_end is not None:
             return time_end
+        if self.practice:
+            from question_rotation import norm
+
+            if norm(followup['follow_up_question']) in {norm(question) for question in self._asked_questions()}:
+                return self._end_topic('追問內容已在本場詢問')
         self.active['followups'] += 1
         self.outside_followups += int(followup['targets_outside_portfolio'])
         self._log('followup_reason', topic_index=self.index, **followup)
         return self._ask(followup['follow_up_question'], 'followup')
+
+    def _keyword_practice_turn(self, topic, answer, final):
+        from common_questions import keyword_followup
+
+        if final:
+            return self._finish('最後一題作答已完成')
+        if self.topic_elapsed() >= 240:
+            return self._end_topic('本主題時間達 4 分鐘')
+        if self.active['followups'] >= topic['max_followups']:
+            return self._end_topic('本主題追問已完成')
+        history = self.active['qa_history']
+        history.append((self.pending['text'], answer))
+        followup = keyword_followup(topic, answer, self._asked_questions(), self.recent_practice_questions)
+        if not followup:
+            return self._end_topic('回答中沒有新的關鍵字可供追問')
+        return self._ask_followup(followup)
 
     def _submit_queued(self):
         answer = self.pending_answer['answer']
@@ -223,7 +251,7 @@ class InterviewSession:
         self._log('answer', topic_index=self.index, question=self.pending['text'],
                   answer=answer, answer_elapsed=round(answer_elapsed, 3), timed_out=timed_out,
                   submitted_by='timeout' if timed_out else 'enter')
-        final = self.pending.get('final') or self.total_questions >= 15 or self.elapsed() >= 1200
+        final = (self.pending.get('final') or self.total_questions >= 15 or self.elapsed() >= self.duration_limit)
         no_content = no_content_reason(answer)
         if no_content:
             self._log('answer_check', topic_index=self.index, has_content=False,
@@ -232,6 +260,8 @@ class InterviewSession:
             if final:
                 return self._finish('最後一題作答已完成')
             return self._restate('未實質作答，且本場重述機會已用完')
+        if topic.get('keyword_followups'):
+            return self._keyword_practice_turn(topic, answer, final)
         if self._intro_topic() and final:
             return self._finish('最後一題作答已完成')
         relevance = self.services.relevance(self.pending['text'], answer)
@@ -274,8 +304,8 @@ class InterviewSession:
         if followup['targets_outside_portfolio'] and topic['type'] != '常見問題':
             return self._end_topic('生成追問不符合備審外內容限制')
         # Model latency counts toward topic and overall clocks.
-        if self.elapsed() >= 1200:
-            return self._finish('全場時間達 20 分鐘')
+        if self.elapsed() >= self.duration_limit:
+            return self._finish(f'全場時間達 {self.duration_limit // 60} 分鐘')
         if self.topic_elapsed() >= 240:
             return self._end_topic('本主題時間達 4 分鐘')
         return self._ask_followup({**followup, 'gap_items': gap['gap_items']})

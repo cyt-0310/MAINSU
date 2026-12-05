@@ -46,6 +46,22 @@ const weighted=(parts:[number|null,number][])=>{
 
 export type TopicScore={title:string;kind:TopicKind;weight:number;completeness:number|null;relevance:number|null;oral:number|null;consistency:number|null;total:number|null};
 
+export function practiceTopics(session: Session) {
+  const reviews = new Map(session.reportReview?.questions.map(review => [review.number, review]));
+  const answers = session.answers.map((answer, index) => ({
+    a: answer, number: index + 1, review: reviews.get(index + 1),
+  }));
+  return (session.summary?.topics ?? []).map((topic, index) => {
+    const turns = answers.filter(({ a }) => a.topicIndex === index);
+    const intro = topicKind(topic.type, index) === '自我介紹';
+    return {
+      title: topic.title, intro, turns,
+      completeness: intro ? null : mean(['trait', 'depth', 'exp'].map(key => topic.scores?.[key])),
+      relevance: mean(turns.map(turn => turn.review?.relevance)),
+    };
+  }).filter(topic => topic.turns.length > 0);
+}
+
 /**
  * Total = self-introduction 10% + each portfolio topic 25% + each common question 20%.
  * Inside a topic: introduction and portfolio topics use completeness 45 / relevance 25 / consistency 20 / oral 10
@@ -53,13 +69,20 @@ export type TopicScore={title:string;kind:TopicKind;weight:number;completeness:n
  * (text: relevance 50 / completeness 50). Missing scores are left out and the rest re-weighted.
  */
 export function scores(session:Session):{total:number|null;completeness:number|null;relevance:number|null;consistency:number|null;oral:number|null;topics:TopicScore[]} {
-  // The free basic practice and question bank practice are not scored.
-  if(session.id.startsWith('free-')||session.practice)return {total:null,completeness:null,relevance:null,consistency:null,oral:null,topics:[]};
+  if (session.id.startsWith('free-') || session.practice) {
+    const topics = session.practice && session.practicePlan === 'paid' ? practiceTopics(session) : [];
+    return {
+      total: null,
+      completeness: mean(topics.map(topic => topic.completeness)),
+      relevance: mean(topics.map(topic => topic.relevance)),
+      consistency: null, oral: null, topics: [],
+    };
+  }
   const textMode=isTextSession(session);
   const topics=session.summary?.topics??[];
   const rows=session.reportReview?.questions??[];
   const review=session.reportReview;
-  const consistency=review?.version===3
+  const consistency=review && review.version>=3
     ? review.consistencySummary?.score ?? null
     : rows.some(row=>row.consistency===100) ? 100 : null;
   const groups:TopicScore[]=topics.map((t,i)=>{
@@ -69,7 +92,9 @@ export function scores(session:Session):{total:number|null;completeness:number|n
     const c=mean(['trait','depth','exp'].map(k=>t.scores?.[k]));
     const r=mean(answers.map(({j})=>rows.find(x=>x.number===j+1)?.relevance));
     const oral=textMode?null:mean(answers.map(({a})=>oralParts(a)?.total));
-    const topicConsistency=kind==='常見問題'?null:consistency;
+    const topicConsistency=kind==='常見問題'?null:review && review.version>=4
+      ? review.consistencySummary?.topics?.[i]?.score ?? null
+      : consistency;
     // A topic without an answer has no score; it does not count as zero.
     const total=answers.length?weighted([[c,w.completeness],[r,w.relevance],[topicConsistency,w.consistency],[oral,w.oral]]):null;
     return {title:t.title,kind,weight:topicWeights[kind],completeness:c,relevance:r,oral,consistency:topicConsistency,total};
@@ -84,4 +109,18 @@ export function scores(session:Session):{total:number|null;completeness:number|n
 }
 export function isTextSession(session:Session) {
   return session.mode==="text" || (session.answers.length>0&&session.answers.every(a=>a.mode==="text"));
+}
+
+export function isPracticeSession(session: Session) {
+  return session.practice === true || session.id.startsWith("free-");
+}
+
+export type PracticeHistoryPlan = "free" | "paid" | "legacy";
+
+export const practicePlanLabels: Record<PracticeHistoryPlan, string> = {
+  free: "免費版", paid: "付費版", legacy: "舊版",
+};
+
+export function practiceHistoryPlan(session: Session): PracticeHistoryPlan {
+  return session.practicePlan ?? (session.id.startsWith("free-") ? "free" : "legacy");
 }

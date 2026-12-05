@@ -69,19 +69,19 @@ export function FaceAnalysisSetup({ selected, onSelect, consent, onConsent, came
     <div className="face-setup-header">
       <span className="device-icon" aria-hidden="true">{cameraIcon}</span>
       <div>
-        <h3 id="face-setup-title">面部行為分析 <span>選用</span></h3>
-        <p>語音面試選用。面部行為獨立呈現，不計入總分。</p>
+        <h3 id="face-setup-title">攝影機預覽 <span>選用</span></h3>
+        <p>可在語音面試中查看本機攝影機畫面。</p>
       </div>
     </div>
     <fieldset className="face-choice">
-      <legend>本場是否使用面部分析</legend>
+      <legend>本場是否開啟攝影機預覽</legend>
       <label>
         <input type="radio" name="face-analysis" checked={!selected} onChange={() => select(false)} />
-        <span><strong>略過面部分析</strong><small>攝影機保持關閉，照常進行語音面試。</small></span>
+        <span><strong>保持關閉</strong><small>照常進行語音面試。</small></span>
       </label>
       <label>
         <input type="radio" name="face-analysis" checked={selected} onChange={() => select(true)} />
-        <span><strong>啟用面部分析</strong><small>先檢查攝影機、取景位置與光線。</small></span>
+        <span><strong>開啟本機預覽</strong><small>先檢查攝影機、取景位置與光線。</small></span>
       </label>
     </fieldset>
     {selected && <label className="face-consent">

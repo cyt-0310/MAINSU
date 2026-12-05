@@ -29,10 +29,12 @@ def norm(value):
     return ''.join(c for c in unicodedata.normalize('NFKC', str(value or '')).casefold()
                    if c.isalnum())
 
-def portfolio_identity(directory):
+def portfolio_identity(directory, submission=None):
     """Identical PDF content shares history even if submitted to another department."""
     try:
-        files = read_json(directory / 'submission.json').get('files', [])
+        if submission is None:
+            submission = read_json(directory / 'submission.json')
+        files = submission.get('files', [])
         if not files:
             return None
         digests = sorted({hashlib.sha256(document_path(directory, entry).read_bytes()).hexdigest()

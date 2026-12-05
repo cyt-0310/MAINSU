@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { workspaceRequest } from "./workspace";
 
 type Target = "dashboard" | "profile" | "upload" | "prepare" | "history" | "plans" | "settings";
@@ -28,8 +28,12 @@ export const defaultGuide: GuideContent = {
     {
       id: "free", title: "免費版總覽", audience: "free",
       summary: "在總覽查看常見題庫狀態與付費版功能。",
-      body: `- **常見題庫練習**：在總覽的「常見題庫練習」按「開始練習」，選擇校系與作答方式後，系統會先請你自我介紹，再依科系抽 3 題常見題庫，自介最多追問 1 次、常見題庫每題最多追問 2 次，完成後提供練習建議（不打分數）。
-- 免費版每天可以練習 **3 次**（台灣時間每天 0 點重新計算），中途放棄也算一次；不扣點，也不需要上傳備審。
+      body: `- **常見題庫練習**：在總覽的「常見題庫練習」按「開始練習」，選擇校系與作答方式後，系統會先請你自我介紹，再依科系抽 3 題常見題庫。自我介紹和常見題都只依回答中的關鍵字追問，自介最多 1 次、常見題每題最多 2 次。全場以 15 分鐘為基準，剩餘不足 60 秒時停止出題。已提出的最後一題可用足單題作答時間。
+- 免費版每天可以練習 **3 次**（台灣時間每天 0 點重新計算）；不扣點，也不需要上傳備審。
+- 自我介紹是固定開場。常見題和關鍵字追問會優先避開最近幾場已問過的內容。
+- 關鍵字追問會用課堂、社團或日常生活的情境，一次問一個重點。
+- 免費版報告可回看作答，每道主問題與追問各有一則簡短建議。完整度、相關度和分數趨勢是付費版功能。
+- 在「面試紀錄」的題庫練習頁可切換「免費版」與「付費版」。紀錄依開始練習時的方案分類。升級後，免費期間的紀錄仍是簡短建議。切回免費版後，仍可在「付費版」查看當時的詳細報告與成長趨勢。
 - 上傳備審、依備審出題的完整面試屬於付費版功能，可到「購買方案」查看。`,
     },
     {
@@ -44,25 +48,24 @@ export const defaultGuide: GuideContent = {
       id: "schools", title: "申請校系", audience: "all",
       summary: "設定你要準備的學校與科系，面試題目會依校系出題。",
       body: `- 從清單搜尋並選擇學校與科系，最多可儲存 **6 組**。
-- 可在「申請校系」管理已儲存的校系。
+- 儲存後可調整志願順序。尚未綁定備審的校系可以直接刪除；已綁定備審的校系可到「備審資料」處理。
 - 校系資料會同步到你的帳號，換電腦登入也看得到。`,
     },
     {
       id: "portfolio", title: "備審資料", audience: "paid",
       summary: "上傳備審 PDF，系統會讀取內容並產生與你經歷相關的面試題目。",
       body: `## 上傳規則
-- **學習歷程自述**：必傳，1 份。
-- **多元表現**：選傳，最多 10 份。
-- **課程學習成果**：選傳，最多 3 份。
+- 每個校系各自上傳 **1 份學習歷程自述**。已上傳的自述不會出現在文件選單。
+- 多元表現（最多 **60 份**）、課程學習成果（最多 **18 份**）與其他備審（最多 **18 份**）可先上傳到個人文件庫，再由各校系選用。
+- 已提交的校系可在各類區塊補勾選多元表現、課程學習成果和其他備審文件。送出後，系統會重新分析這組備審。
 - 每份檔案須為 **PDF**，大小上限 **5 MB**，不能加密。
-- 同一個校系只能提交一次；其他校系可以直接選用已上傳過的檔案。
 ## 分析狀態
 - **等待分析／讀取文件中／分析中**：系統正在處理，一份 PDF 可能需要數分鐘，頁面會自動更新。
 - **分析完成**：可以開始個人化面試。
 - **待重試**：分析沒有完成，按「重新分析原檔」即可再試一次，不用重新上傳。
 - 系統提示找不到可用的學習事件時，請確認是否上傳了正確校系的備審 PDF。若要換檔，請先刪除這組備審。
 ## 刪除備審
-- 選擇要刪除的校系，確認剩餘自助刪除次數及刪除範圍。
+- 可刪除校系的學習歷程自述，也可將該校系一併移除。個人文件庫及其他校系的資料會保留。
 - 每個帳號有 **3 次自助刪除**，各校系共用。確認後，只有刪除成功才會扣除一次。
 - 用完自助次數後，按 **「申請刪除」** 並填寫原因。管理員完成刪除後，系統會彈出通知。
 - 刪除成功後可重新上傳該校系的備審。若刪除失敗，原資料會保留，該校系仍不能重傳。`,
@@ -90,10 +93,11 @@ export const defaultGuide: GuideContent = {
     {
       id: "practice", title: "題庫練習", audience: "paid",
       summary: "不需要備審、不扣點，針對常見面試題練習。",
-      body: `- 在總覽按「純題庫練習」，或在「面試紀錄」按「題庫練習」，面試準備頁會切換到「題庫練習」。
+      body: `- 在總覽按「純題庫練習」，或在「面試紀錄」切到「題庫練習」後按「開始付費版題庫練習」。
 - 先**自我介紹**（90 秒，最多追問 1 次），再依你選擇的校系抽 **3 題常見題庫**（第一題著重未來展望或職涯規劃），每題 120 秒、最多追問 2 次。
-- 付費版**不限次數、不扣點**，也不需要備審分析完成。
-- 題庫練習**不打總分**：報告列出每題的相關度、完整度數值，以及每一輪問答的改善建議。報告會出現在「面試紀錄」，並標示「題庫練習」。`,
+- 付費版**不限次數、不扣點**，全場以 **15 分鐘**為基準。剩餘不足 60 秒時停止出題，已提出的最後一題可用足單題作答時間。
+- 題庫練習報告列出整場與各題的完整度、相關度，以及每一輪問答的改善建議。作答主題預設折疊，展開後可查看主問題、追問和回答。
+- 到「面試紀錄」的「題庫練習」頁選擇「付費版」，即可查看付費期間的題庫紀錄及兩項分數的歷史成長趨勢。選「免費版」可回看免費期間的紀錄。`,
     },
     {
       id: "report", title: "面試報告與紀錄", audience: "paid",
@@ -106,7 +110,7 @@ export const defaultGuide: GuideContent = {
 - 展開「動態追問與作答分析」，可查看追問原因、完整度細項、主要與輔助缺口，以及下次重答的建議。
 - 「下次面試練習重點」會整理優先練習的項目，並附上可套用的作答句型。
 - 完整度細項以 0、0.25、0.5、0.75、1 計分。不適用細項排除於平均與缺口排序。
-- 「整場備審一致性」從 100 分起算，依已確認的差異扣分。待核對項目不扣分，缺少可比對資料時顯示「不適用」。
+- 備審一致性按主題各自從 100 分起算。確認的細節、成果、角色差異分別扣 7.5、15、30 分，總覽顯示可評分主題的平均。待核對項目不扣分，缺少可比對資料時顯示「不適用」。
 - 面試結束後 AI 需要一點時間逐題評分，完成前總分會顯示「—」；若評分失敗，可按「重試評分」。
 - 「歷史成長趨勢」會顯示單場的各項得分，有多場紀錄時可比較同一作答方式的分數變化。
 - 練習評分僅供參考。`,
@@ -114,7 +118,7 @@ export const defaultGuide: GuideContent = {
     {
       id: "history", title: "面試紀錄", audience: "free",
       summary: "在「面試紀錄」查看帳號已保存的作答紀錄。",
-      body: "從清單選擇一場練習，即可查看當時的題目與回答。",
+      body: "先選擇要看的題庫練習版本，再從清單開啟一場報告。主題預設折疊，點開後可回看題目、回答和逐題建議。方案未記錄的場次列在「舊版」。",
     },
     {
       id: "points", title: "點數與方案", audience: "paid",
@@ -150,9 +154,14 @@ export const defaultGuide: GuideContent = {
     },
     {
       id: "planned", title: "規劃中的功能", audience: "all",
-      summary: "這些功能的操作方式會在開放後補上。",
-      body: `- **面部行為分析：**規劃用於語音面試。目前攝影機可在面試中開啟本機預覽。
-- **電子郵件重設密碼：**規劃透過註冊信箱重設密碼。目前忘記密碼可聯絡管理者。`,
+      summary: "以下功能尚在規劃中，開放後會更新使用說明。",
+      body: `- **新手導覽**：首次登入時引導學生設定校系、找到練習入口，並查看如何上傳備審及閱讀報告。
+- **面部行為分析**：規劃在學生同意後記錄視線與頭部姿勢等行為。現階段付費版語音面試可開啟本機攝影機預覽。
+- **線上付款**：規劃串接付款、付款成功後自動入點，以及開立電子發票。目前由管理者手動加點。
+- **異常中斷退點**：規劃在系統異常造成中斷、且該場未產出報告時，自動返還已扣點數，並留下退點紀錄。
+- **更多學群與校系題庫**：擴充各學群的常見題庫與校系評分規準，讓練習更貼近申請目標。
+- **電子郵件重設密碼**：規劃透過註冊信箱重設密碼。目前忘記密碼可聯絡管理者。
+- **題庫與評分管理**：規劃新增管理介面，讓管理者維護題庫、校系評分規準、評分門檻與權重，以及相關度校準資料。`,
     },
   ],
   faqs: [
@@ -160,11 +169,11 @@ export const defaultGuide: GuideContent = {
     { audience: "paid", q: "備審一直顯示分析中？", a: "PDF 可能需要數分鐘處理。若狀態變成「待重試」，可按「重新分析原檔」。" },
     { audience: "paid", q: "上傳錯檔案或想更新備審？", a: "每個帳號可自助刪除 3 次，各校系共用。用完後可填寫原因向管理員申請，刪除成功後就能重新上傳。" },
     { audience: "paid", q: "語音面試麥克風沒有反應？", a: "請確認瀏覽器已允許麥克風權限，並在面試準備頁按「測試麥克風」說一句話。建議使用電腦版 Chrome 或 Edge。" },
-    { audience: "paid", q: "面試中斷了怎麼辦？", a: "作答紀錄會自動保存。回到總覽頁，就能從「繼續面試」接著作答。" },
+    { audience: "paid", q: "面試中斷了怎麼辦？", a: "作答紀錄會自動保存。回到總覽頁，按「接續上次面試」即可繼續作答。" },
     { audience: "paid", q: "為什麼「開始模擬面試」按鈕按不了？", a: "請確認已選擇校系與作答方式（語音面試須通過麥克風測試）、備審已分析完成，且剩餘點數至少 1 點。點數不足時請到「購買方案」查看，或聯絡管理者。" },
     { audience: "paid", q: "為什麼報告沒有總分？", a: "語音與文字面試都會在 AI 逐題評分完成後計算總分。評分失敗時可按「重試評分」。" },
     { audience: "free", q: "免費版可以上傳備審嗎？", a: "上傳備審資料為付費版功能。可到「購買方案」查看方案內容。" },
-    { audience: "free", q: "為什麼不能開始題庫練習？", a: "當總覽顯示「目前沒有可練習的題目」時，「開始練習」按鈕會停用。" },
+    { audience: "free", q: "為什麼不能開始題庫練習？", a: "每日 3 次題庫練習用完後，總覽會顯示「今天的練習次數已用完」。開始前也需要先選定一組申請校系與作答方式。" },
   ],
 };
 
@@ -217,10 +226,52 @@ function visibleFor(audience: Audience, view: "free" | "paid" | "admin") {
   return audience === "all" || audience === view;
 }
 
+const planComparisonRows = [
+  ["題庫練習", "每天 3 次", "不限次數，免扣點", "兩版每場都以 15 分鐘為基準，先自我介紹，再練 3 題校系常見題。最後一題可用足單題作答時間。"],
+  ["個人化面試", "未開放", "1 點練一場完整面試", "完整面試以 20 分鐘為基準，包含自我介紹、2 個備審主題、2 題校系常見題。接續同一場不再扣點。"],
+  ["追問方式", "自我介紹和常見題都只依回答中的關鍵字追問", "依回答內容動態追問", "完整面試也會參考備審經歷，追問你的做法、理由或成果。"],
+  ["作答方式", "語音或文字", "語音或文字，可開啟本機攝影機預覽", "兩版語音作答前都會先測試麥克風。"],
+  ["題庫練習報告", "主問題與追問各有一則簡短建議", "整場與逐題的完整度、相關度，另有逐輪建議與分數趨勢", "紀錄依練習當時的方案分類，方案切換後仍可查看原有報告。"],
+  ["個人化面試報告", "未開放", "總分、等第、各主題得分與改善建議", "包含備審一致性、追問原因及黃金圈作答建議。完整語音面試可查看語速、停頓和填充詞。"],
+  ["成長趨勢", "可查看題庫練習紀錄", "可比較題庫練習和完整面試的歷次得分", "兩類趨勢分開顯示，可篩選作答方式及申請校系。"],
+  ["申請校系", "最多 6 組", "最多 6 組", "兩版都能設定申請校系，並在面試前選擇本場練習目標。"],
+  ["校系備審與文件庫", "未開放", "各校系獨立上傳自述，選填文件可共用", "PDF 每份上限 5 MB。上傳後可查看分析進度，分析失敗時可用原檔重試。"],
+  ["備審刪除與審核", "未開放", "每帳號有 3 次自主刪除額度", "刪除已綁定備審的校系或學習歷程自述時使用這個額度。額度用完後可向管理者申請。"],
+  ["中斷後接續", "可接續未完成的題庫練習", "可接續未完成的題庫或完整面試", "接續同一場，不額外扣除練習次數或點數。"],
+] as const;
+
+function PlanComparison({ number, onPlans }: { number: number; onPlans?: () => void }) {
+  return <section id="guide-plan-comparison" className="card guide-section guide-plan-section">
+    <header>
+      <span className="guide-number">{number}</span>
+      <div><h2>免費版與付費版功能比較</h2><p>先熟悉校系常見題，準備好備審後，再練一場針對你經歷的面試。</p></div>
+    </header>
+    <div className="guide-plan-hero">
+      <div>
+        <strong>用 1 點，練一場依你備審出題的面試</strong>
+        <p>練習回答教授可能會追問的細節。從報告找出哪段經歷還沒說清楚，以及下次怎麼補強。</p>
+      </div>
+      {onPlans && <button type="button" className="btn btn-primary" onClick={onPlans}>查看點數方案 <span aria-hidden="true">→</span></button>}
+    </div>
+    <table className="guide-plan-table">
+      <thead><tr><th scope="col">功能</th><th scope="col">免費版</th><th scope="col">付費版</th></tr></thead>
+      {planComparisonRows.map(([label, free, paid, detail]) => <tbody key={label}>
+        <tr><th scope="row" rowSpan={2}>{label}</th><td>{free}</td><td>{paid}</td></tr>
+        <tr className="guide-plan-detail"><td colSpan={2}>{detail}</td></tr>
+      </tbody>)}
+    </table>
+  </section>;
+}
+
 function GuideView({ content, view, onNavigate }: {
   content: GuideContent; view: "free" | "paid" | "admin"; onNavigate?: (page: Target) => void;
 }) {
+  const showComparison = view !== "admin";
   const shown = content.sections.filter(s => visibleFor(s.audience, view));
+  const pointsIndex = shown.findIndex(s => s.id === "points");
+  const historyIndex = shown.findIndex(s => s.id === "history");
+  const comparisonAfter = pointsIndex >= 0 ? pointsIndex : historyIndex >= 0 ? historyIndex : shown.length - 1;
+  const sectionNumber = (index: number) => index + (showComparison && index > comparisonAfter ? 2 : 1);
   const faqs = content.faqs.filter(f => visibleFor(f.audience, view));
   const [open, setOpen] = useState<number | null>(null);
   const jump = (id: string) => document.getElementById(`guide-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -229,21 +280,27 @@ function GuideView({ content, view, onNavigate }: {
     <div className="guide">
       <nav className="card guide-toc" aria-label="使用說明目錄">
         <strong>目錄</strong>
-        {shown.map((s, i) => <button key={s.id} type="button" onClick={() => jump(s.id)}><span>{i + 1}</span>{s.title}</button>)}
+        {shown.map((s, i) => <Fragment key={s.id}>
+          <button type="button" onClick={() => jump(s.id)}><span>{sectionNumber(i)}</span>{s.title}</button>
+          {showComparison && i === comparisonAfter && <button type="button" onClick={() => jump("plan-comparison")}><span>{i + 2}</span>免費版與付費版比較</button>}
+        </Fragment>)}
         {!!faqs.length && <button type="button" onClick={() => jump("faq")}><span>?</span>常見問題</button>}
       </nav>
       <div className="guide-body">
         {shown.map((s, i) => {
           const go = onNavigate && shortcuts[s.id];
           return (
-            <section key={s.id} id={`guide-${s.id}`} className={`card guide-section ${s.audience === "admin" ? "admin" : ""}`}>
+            <Fragment key={s.id}>
+            <section id={`guide-${s.id}`} className={`card guide-section ${s.audience === "admin" ? "admin" : ""}`}>
               <header>
-                <span className="guide-number">{i + 1}</span>
+                <span className="guide-number">{sectionNumber(i)}</span>
                 <div><h2>{s.title}</h2>{s.summary && <p>{s.summary}</p>}</div>
                 {go && <button type="button" className="btn btn-secondary guide-go" onClick={() => onNavigate(go[0])}>{go[1]} →</button>}
               </header>
               {s.body && <div className="guide-content"><GuideText text={s.body} /></div>}
             </section>
+            {showComparison && i === comparisonAfter && <PlanComparison number={i + 2} onPlans={onNavigate && (() => onNavigate("plans"))} />}
+            </Fragment>
           );
         })}
         {!!faqs.length && (

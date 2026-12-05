@@ -67,6 +67,7 @@ def ensure_schema():
                 "END IF; END $$"
             )
             conn.execute('ALTER TABLE public.web_portfolio_deletion_requests ADD COLUMN IF NOT EXISTS submission_at text')
+            conn.execute('ALTER TABLE public.web_portfolio_deletion_requests ADD COLUMN IF NOT EXISTS remove_target boolean NOT NULL DEFAULT false')
         schema_ready = True
 
 
@@ -211,15 +212,23 @@ def delete_portfolio(conn, user_id, key, submitted_at):
 
     # 2. Remove evidence unless another school uses the same portfolio fingerprint.
     analysis = 'none'
+    own_identities = set(record.get('priorAnalysisIdentities', []))
     if own_identity:
-        shared = any(other and identity(conn, user_id, other_key, other) == own_identity
-                     for other_key, other in all_records.items())
-        portfolio_id = pg.portfolio_key(user_id, own_identity)
+        own_identities.add(own_identity)
+    shared = set()
+    if own_identities:
+        for other_key, other in all_records.items():
+            if other:
+                shared.update(other.get('priorAnalysisIdentities', []))
+                shared.add(identity(conn, user_id, other_key, other))
+    for version_identity in sorted(own_identities):
+        portfolio_id = pg.portfolio_key(user_id, version_identity)
         exists = conn.execute('SELECT 1 FROM public.portfolios WHERE id=%s', (portfolio_id,)).fetchone()
         if not exists:
-            analysis = 'none'
-        elif shared:
-            analysis = 'kept_shared'
+            continue
+        if version_identity in shared:
+            if analysis == 'none':
+                analysis = 'kept_shared'
         else:
             analysis = delete_analysis(conn, portfolio_id)
 
@@ -250,6 +259,7 @@ def request_row(row):
     return {
         'id': row['id'].hex, 'portfolio': row['school_key'], 'school': row['school'], 'department': row['department'],
         'reason': row['reason'], 'status': row['status'], 'adminNote': row['admin_note'],
+        'removeTarget': row.get('remove_target', False),
         'deleteError': (row['result'] or {}).get('error') if row['status'] == 'pending' else None,
         'requestedAt': row['requested_at'].isoformat(),
         'handledAt': row['handled_at'].isoformat() if row['handled_at'] else None,
@@ -294,9 +304,9 @@ def create_request(user_id, body):
         if user['used'] < DELETE_LIMIT:
             raise ValueError('帳號尚有自助刪除次數，請重新載入後使用自助刪除。')
         row = conn.execute(
-            'INSERT INTO public.web_portfolio_deletion_requests (user_id, school_key, school, department, reason, submission_at) '
-            "VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (user_id, school_key) WHERE status = 'pending' DO NOTHING RETURNING *",
-            (user_id, key, record['school'], record['department'], reason, submitted_at),
+            'INSERT INTO public.web_portfolio_deletion_requests (user_id, school_key, school, department, reason, submission_at, remove_target) '
+            "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (user_id, school_key) WHERE status = 'pending' DO NOTHING RETURNING *",
+            (user_id, key, record['school'], record['department'], reason, submitted_at, body.get('removeTarget') is True),
         ).fetchone()
         if row is None:
             raise FileExistsError
@@ -336,6 +346,8 @@ def self_delete(user_id, body):
         if record is None:
             raise LookupError
         result = delete_portfolio(conn, user_id, key, submitted_at)
+        if body.get('removeTarget') is True:
+            pg.remove_target(conn, user_id, record['school'], record['department'])
         conn.execute(
             'INSERT INTO public.web_portfolio_deletion_requests '
             '(user_id, school_key, school, department, reason, status, handled_at, result, self_service, submission_at) '
@@ -422,6 +434,8 @@ def handle_request(admin_id, request_id, body):
             try:
                 with conn.transaction():
                     result = delete_portfolio(conn, row['user_id'], row['school_key'], row['submission_at'])
+                    if row['remove_target']:
+                        pg.remove_target(conn, row['user_id'], row['school'], row['department'])
             except Exception as error:
                 if type(error) is ValueError:
                     message = str(error)

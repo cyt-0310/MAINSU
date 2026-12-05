@@ -14,8 +14,8 @@ class ConfirmedDifference(BaseModel):
     answer_quote: str
 
 
-DEDUCTIONS = {'detail': 5, 'outcome': 10, 'role': 20}
-REVIEW_VERSION = 3
+DEDUCTIONS = {'detail': 7.5, 'outcome': 15, 'role': 30}
+REVIEW_VERSION = 4
 
 
 class QuestionReview(BaseModel):
@@ -43,7 +43,7 @@ def contains_quote(quote, source):
     return bool(q) and q in normalized(source)
 
 
-def consistency_summary(rows):
+def topic_consistency(rows):
     unique = {}
     verified = False
     for row in rows:
@@ -56,6 +56,19 @@ def consistency_summary(rows):
     findings = list(unique.values())
     return {'score': max(0, 100 - sum(item['deduction'] for item in findings)) if verified else None,
             'findings': findings}
+
+
+def consistency_summary(rows):
+    groups = {}
+    for row in rows:
+        index = row.get('topicIndex')
+        if isinstance(index, int) and index >= 0:
+            groups.setdefault(index, []).append(row)
+    topics = {str(index): topic_consistency(group) for index, group in groups.items()}
+    scores = [topic['score'] for topic in topics.values() if topic['score'] is not None]
+    return {'score': sum(scores) / len(scores) if scores else None,
+            'topics': topics,
+            'findings': [finding for topic in topics.values() for finding in topic['findings']]}
 
 
 def review_result(rows, complete):
@@ -117,7 +130,7 @@ def evaluate(record, previous=None, checkpoint=None):
             reviews[i+1] = {'number': i+1, 'relevance': None, 'consistency': None, 'advice': '先直接回答問題的核心，再補充一項具體例子。'}
             continue
         evidence = [{'text': c.get('text', ''), 'page': c.get('page')} for c in row.get('evidence', [])]
-        inputs.append({'number': i+1, 'question': answer['question'], 'answer': answer['text'], 'gaps': row.get('gaps', []),
+        inputs.append({'number': i+1, 'topicIndex': row.get('topicIndex'), 'question': answer['question'], 'answer': answer['text'], 'gaps': row.get('gaps', []),
                        'evidence': evidence, 'recognition_warning': (answer.get('metrics') or {}).get('recognitionWarning'),
                        'common': common(row)})
     # Small batches improve structured-output reliability and keep partial results on failure.
@@ -154,7 +167,7 @@ def evaluate(record, previous=None, checkpoint=None):
             matched = matched and not item['common']
             status = ('not_applicable' if record.get('noPortfolio') or item['common'] else 'confirmed' if differences else
                       'matched' if matched else 'not_applicable' if review.consistency_status == 'not_applicable' else 'pending')
-            reviews[item['number']] = {'number': item['number'], 'relevance': review.relevance,
+            reviews[item['number']] = {'number': item['number'], 'topicIndex': item['topicIndex'], 'relevance': review.relevance,
                 'consistency': 100 if status == 'matched' else None, 'consistencyStatus': status, 'differences': differences,
                 'advice': review.advice, 'portfolioQuote': review.consistency_quote if matched else None,
                 'answerQuote': review.answer_quote if matched else None}

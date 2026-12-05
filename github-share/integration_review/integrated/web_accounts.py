@@ -222,6 +222,34 @@ def update_account(account_id, body):
         return public_account(conn, conn.execute('SELECT * FROM accounts WHERE id = ?', (account_id,)).fetchone())
 
 
+def remove_empty_target(account_id, body):
+    from web_portfolios import school_id, clean_target, path_for
+    school, department = (clean_target(body.get(field)) for field in ('school', 'department'))
+    key = school_id(school, department)
+    if pg.enabled():
+        from web_deletions import manifest
+        with pg.connect() as conn:
+            row = conn.execute('SELECT * FROM public.users WHERE id=%s FOR NO KEY UPDATE', (account_id,)).fetchone()
+            if manifest(conn, account_id, key):
+                raise ValueError('這個校系已上傳備審，請從備審資料頁面刪除。')
+            target = next((target for target in pg.targets(conn, account_id) if school_id(**target) == key), None)
+            if target:
+                pg.remove_target(conn, account_id, target['school'], target['department'])
+            return postgres_account(conn, row)
+    with database() as conn, conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('SELECT * FROM accounts WHERE id=?', (account_id,)).fetchone()
+        marker = workspace.set(DATA if public_account(conn, row)['legacy'] else DATA / 'workspaces' / account_id)
+        try:
+            if (path_for(key) / 'submission.json').is_file():
+                raise ValueError('這個校系已上傳備審，請從備審資料頁面刪除。')
+        finally:
+            workspace.reset(marker)
+        targets = [item for item in json.loads(row['targets'] or '[]') if school_id(**item) != key]
+        conn.execute('UPDATE accounts SET targets=? WHERE id=?', (json.dumps(targets, ensure_ascii=False), account_id))
+        return public_account(conn, conn.execute('SELECT * FROM accounts WHERE id=?', (account_id,)).fetchone())
+
+
 def logout(token):
     if token and pg.enabled():
         with pg.connect() as conn:
@@ -257,6 +285,11 @@ async def account_endpoint(request):
             return response({'error': '登入帳號已變更，請重新整理。'}, 409)
         if action == 'me' and request.method == 'GET':
             return response(account)
+        if action == 'remove-target' and request.method == 'POST':
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError('校系資料格式不正確。')
+            return response(await run_in_threadpool(remove_empty_target, account['id'], body))
         if action == 'me' and request.method == 'PATCH':
             body = await request.json()
             if not isinstance(body, dict):
@@ -289,13 +322,20 @@ async def protect_workspaces(request, call_next):
     expected = request.headers.get('x-mainsu-account')
     if expected and expected != account['id']:
         return response({'error': '登入帳號已變更，請重新整理。'}, 409)
-    if request.method == 'POST' and path.rstrip('/') == '/api/portfolios' and account.get('planTier') != 'paid':
+    portfolio_path = path.rstrip('/')
+    submits_portfolio = request.method == 'POST' and (
+        portfolio_path == '/api/portfolios'
+        or (portfolio_path.startswith('/api/portfolios/') and not portfolio_path.endswith('/retry'))
+    )
+    if ((submits_portfolio or path.startswith('/api/portfolio-library'))
+            and (account.get('planTier') != 'paid' or account.get('isAdmin'))):
         return response({'error': '上傳備審資料為付費版功能。'}, 403)
     # Administrator accounts only manage the site; they do not upload portfolios or take interviews.
     if account.get('isAdmin') and request.method == 'POST' and path.startswith(('/api/portfolios', '/api/voice-interviews')):
         return response({'error': '管理者帳號不提供面試與上傳備審功能。'}, 403)
     private_root = DATA / ('postgres_cache' if pg.enabled() else 'workspaces') / account['id']
     request.state.workspace = private_root
+    request.state.plan_tier = account.get('planTier', 'free')
     marker = workspace.set(DATA if account['legacy'] else private_root)
     postgres_marker = pg.owner.set(account['id'] if pg.enabled() else None)
     try:

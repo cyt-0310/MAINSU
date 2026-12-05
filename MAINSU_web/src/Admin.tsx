@@ -75,7 +75,7 @@ export function AdminPanel({ accountId, tab, renderReport }: { accountId: string
 
 type DeletionRequest = {
   id: string; userId: string; userName: string; email: string | null;
-  school: string; department: string; reason: string; pdfs: number; deleteCount: number; deleteLimit: number;
+  school: string; department: string; reason: string; pdfs: number; deleteCount: number; deleteLimit: number; removeTarget?: boolean;
   status: "pending" | "approved" | "rejected"; adminNote: string | null;
   requestedAt: string; handledAt: string | null; handledBy: string | null;
   result: { filesDeleted?: number; movedTo?: string[]; analysis?: string; error?: string } | null;
@@ -129,9 +129,11 @@ function DeletionItem({ item, accountId, onDone }: { item: DeletionRequest; acco
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
+  const requestedScope = item.removeTarget ? "申請校系與學習歷程自述" : "學習歷程自述";
+
   async function decide(approve: boolean) {
     if (!approve && !note.trim()) { setMessage("不同意時請填寫說明，讓使用者知道原因。"); return; }
-    if (approve && !window.confirm(`確定要刪除「${item.userName}」的 ${item.school} ${item.department} 備審資料？刪除後無法復原。`)) return;
+    if (approve && !window.confirm(`確定要刪除「${item.userName}」的 ${item.school} 的「${item.department}」${requestedScope}？刪除後無法復原。`)) return;
     setBusy(true);
     setMessage("");
     try {
@@ -154,6 +156,7 @@ function DeletionItem({ item, accountId, onDone }: { item: DeletionRequest; acco
         <span className={`badge badge-${statusTone[item.status]}`}>{item.status === "pending" && item.result?.error ? "刪除失敗，可重試" : statusText[item.status]}</span>
       </header>
       <p className="admin-request-target">{item.school} · {item.department}{item.status === "pending" && <small>（{item.pdfs} 份原檔 · 已自助刪除 {item.deleteCount}/{item.deleteLimit} 次）</small>}</p>
+      <p className="admin-request-reason"><span>刪除範圍</span>{requestedScope}</p>
       <p className="admin-request-reason"><span>申請原因</span>{item.reason}</p>
       {item.status === "pending" ? (
         <div className="admin-request-actions">

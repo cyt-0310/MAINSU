@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { PortfolioManager, type ApplicationTarget } from "./PortfolioManager";
 import { startVoiceInput, type VoiceInput } from "./voiceInput";
-import { VoiceInterview, VoiceHistory, ResumeInterviews, pendingFreeReports, type Session } from "./VoiceInterview";
+import { VoiceInterview, VoiceHistory, ResumeInterviews, activeInterviews, abandonInterview, type ActiveSession, pendingFreeReports, type Session } from "./VoiceInterview";
 import { monitorAudio } from "./speechMetrics";
-import { scores, grade, oralParts, mean, isTextSession } from "./reportScores";
+import { scores, grade, oralParts, practiceTopics, isTextSession, isPracticeSession, practiceHistoryPlan, practicePlanLabels, type PracticeHistoryPlan } from "./reportScores";
 import { FollowupAnalysis } from "./FollowupAnalysis";
 import { FaceAnalysisReportPreview, FaceAnalysisSetup } from "./FaceAnalysisPreview";
 import { reportText } from "./reportText";
@@ -484,9 +484,8 @@ function Landing({ go }: { go: (page: Page) => void }) {
                     ))}
                   </div>
                   <div className="mock-timer">
-                    <span>回答時間</span>
-                    <strong>01:24</strong>
-                    <Progress value={62} />
+                    <span>目前進度</span>
+                    <strong>第 1 題</strong>
                   </div>
                 </div>
               </div>
@@ -895,13 +894,6 @@ function usePracticeQuota() {
   }, [account?.id]);
   return quota;
 }
-/** The two ways to start: question bank practice or the full interview. */
-function InterviewChoice({ go, first = false }: { go: (page: Page) => void; first?: boolean }) {
-  return <div className="title-actions">
-    <Button variant="secondary" icon="list" onClick={() => goPrepare(go, "practice")}>{first ? "開始題庫練習" : "題庫練習"}</Button>
-    <Button icon={first ? "play" : "plus"} onClick={() => goPrepare(go, "full")}>{first ? "開始完整面試" : "開始新的模擬面試"}</Button>
-  </div>;
-}
 /** Reloads the signed-in account (points, plan) from the server. */
 const AccountRefreshContext = createContext<() => Promise<void>>(async () => {});
 
@@ -970,6 +962,7 @@ type DashboardProps = {
   go: (page: Page) => void;
   schools: ApplicationTarget[];
   onResume: (target: ApplicationTarget, id: string) => void;
+  onHistory: (kind: InterviewKind, plan?: PracticeHistoryPlan) => void;
 };
 
 function Dashboard(props: DashboardProps) {
@@ -983,7 +976,7 @@ function FreeDashboard({ go, onResume }: Pick<DashboardProps, "go" | "onResume">
   const profile = useContext(AccountContext);
   const paidFeatures: { icon: IconName; title: string; description: string }[] = [
     { icon: "list", title: "不限次數的題庫練習", description: "依所選校系出題，不扣點，提供相關度、完整度與改善建議（不打總分）。" },
-    { icon: "upload", title: "上傳與管理備審", description: "最多可為 6 組校系上傳 PDF，查看分析狀態、沿用檔案或更新備審。" },
+    { icon: "upload", title: "上傳與管理備審", description: "最多可為 6 組校系上傳 PDF，查看分析狀態，並從個人文件庫選用共用文件。" },
     { icon: "spark", title: "個人化 AI 模擬面試", description: "根據備審經歷出題，依回答動態追問。每開始一場使用 1 點。" },
     { icon: "mic", title: "語音與文字作答", description: "可口答或打字；語音面試支援麥克風測試與攝影機本機預覽。" },
     { icon: "pause", title: "保存並接續面試", description: "中途離開後，可從總覽接續未完成的面試，不重複扣點。" },
@@ -995,7 +988,7 @@ function FreeDashboard({ go, onResume }: Pick<DashboardProps, "go" | "onResume">
   return <AppShell page="dashboard" go={go}>
     <div className="free-dashboard">
       <PageTitle title={profile?.name ? `你好，${profile.name}` : "歡迎使用 MAINSU"} desc="練習常見面試題，為下一場面試做準備。" action={<AccountPlanBadge />} />
-      <ResumeInterviews onResume={onResume} freePlan />
+      <ResumeInterviews onResume={onResume} />
       <div className="free-dashboard-grid">
         <Card className="free-practice-panel">
           <div className="free-practice-heading">
@@ -1008,7 +1001,7 @@ function FreeDashboard({ go, onResume }: Pick<DashboardProps, "go" | "onResume">
           </div>
           <div className="free-practice-empty">
             <Icon name="file" size={22} />
-            <p id="free-bank-status">{quota?.remaining === 0 ? "今天的練習次數已用完，明天再來吧" : "每次先自我介紹，再依校系抽 3 題常見題庫，有動態追問，完成後提供練習建議"}</p>
+            <p id="free-bank-status">{quota?.remaining === 0 ? "今天的練習次數已用完，明天再來吧" : "每次先自我介紹，再依校系抽 3 題常見題庫，依回答中的關鍵字追問，完成後可查看自己的回答與練習建議"}</p>
           </div>
           <button type="button" className="btn btn-primary free-practice-start" aria-describedby="free-bank-status"
             disabled={quota?.remaining === 0} onClick={() => goPrepare(go, "practice")}>
@@ -1034,10 +1027,10 @@ function FreeDashboard({ go, onResume }: Pick<DashboardProps, "go" | "onResume">
   </AppShell>;
 }
 
-function PaidDashboard({ go, schools, onResume }: DashboardProps) {
+function PaidDashboard({ go, schools, onResume, onHistory }: DashboardProps) {
   const profile=useContext(AccountContext)!;
   const { records: reports } = useInterviewHistory();
-  const freePracticeCount = reports.filter(report => report.id.startsWith("free-")).length;
+  const fullCount = reports.filter(report => !isPracticeSession(report)).length;
   const {portfolios,status}=usePortfolioData();
   const now=new Date();
   const hour=now.getHours();
@@ -1048,6 +1041,15 @@ function PaidDashboard({ go, schools, onResume }: DashboardProps) {
   const targetScores=targetReports.filter(r=>!isTextSession(r)).map(r=>scores(r as Session).total).filter((n):n is number=>n!==null);
   const best=targetScores.length?Math.max(...targetScores):null;
   const recent=[...reports].sort((a,b)=>(b.completedAt||"").localeCompare(a.completedAt||""))[0];
+  const recentPractice = !!recent && isPracticeSession(recent);
+  const recentMarks = recent && scores(recent);
+  const recentText = !!recent && isTextSession(recent);
+  const recentDuration = recent ? Math.round(recent.answers.reduce((total, answer) => total + answer.duration, 0)) : 0;
+  const recentMetrics = recentMarks && (!recentPractice || recent?.practicePlan === "paid") ? [
+    {name: "完整度", value: recentMarks.completeness}, {name: "相關度", value: recentMarks.relevance},
+    ...(!recentPractice ? [{name: "一致性", value: recentMarks.consistency}] : []),
+    ...(!recentPractice && !recentText ? [{name: "口語", value: recentMarks.oral}] : []),
+  ] : [];
   const matching=target?portfolios?.filter(p=>targetMatches(p,target)):portfolios;
   const latestPortfolio=matching?.[0];
   const statusText:Record<string,string>={ready:"分析完成",queued:"等待分析",parsing:"解析中",analyzing:"分析中",failed:"分析失敗"};
@@ -1104,7 +1106,7 @@ function PaidDashboard({ go, schools, onResume }: DashboardProps) {
             <dt>全部練習紀錄</dt>
             <dd>
               {reports.length} 場
-              <small>個人化面試 {reports.length - freePracticeCount} 場</small>
+              <small>完整面試 {fullCount} 場</small>
             </dd>
           </div>
         </dl>
@@ -1121,7 +1123,26 @@ function PaidDashboard({ go, schools, onResume }: DashboardProps) {
         </button>}
       </div>
       <div className="dashboard-bottom">
-  <Card className="recent-interview-card"><div className="card-title"><div><h2>最近一次面試</h2><p>{recent?.completedAt?new Date(recent.completedAt).toLocaleDateString("zh-TW"):"尚無完成日期"}</p></div>{recent&&<button className="recent-link" onClick={()=>go("history")}>查看面試紀錄 <Icon name="chevron" size={15}/></button>}</div>{recent?(()=>{const marks=scores(recent as Session);const duration=recent.answers.reduce((n,a)=>n+a.duration,0);return <><div className="recent-interview-main">{!recent.id.startsWith("free-")&&<div className="recent-interview-score"><strong>{marks.total===null?"—":Math.round(marks.total)}</strong><small>總分 / 100</small></div>}<div className="recent-interview-info"><h3>{recent.target?`${recent.target.school} · ${recent.target.department}`:"免費基礎練習"}</h3><p>{recent.answers.length} 題 · {Math.floor(duration/60)} 分 {Math.round(duration%60)} 秒</p><Badge tone={marks.total===null?"gray":"purple"}>{isTextSession(recent as Session)?"文字面試":marks.total===null?"評分尚未完成":`${grade(marks.total)} 等第`}</Badge></div></div><div className="recent-interview-metrics">{[{name:"完整度",value:marks.completeness},{name:"相關度",value:marks.relevance},{name:"一致性",value:marks.consistency},{name:"口語",value:marks.oral}].filter(m=>!isTextSession(recent as Session)||m.name!=="口語").map(m=><div key={m.name}><small>{m.name}</small><strong>{m.value===null?"—":Math.round(m.value)}</strong></div>)}</div></>})():<p>完成第一場模擬面試後，報告將顯示在這裡。</p>}</Card>
+        <Card className="recent-interview-card">
+          <div className="card-title">
+            <div><h2>最近一次面試</h2><p>{recent?.completedAt ? new Date(recent.completedAt).toLocaleDateString("zh-TW") : "尚無完成日期"}</p></div>
+            {recent && <button className="recent-link" onClick={() => onHistory(recentPractice ? "practice" : "full", recentPractice ? practiceHistoryPlan(recent) : undefined)}>查看面試紀錄 <Icon name="chevron" size={15}/></button>}
+          </div>
+          {recent && recentMarks ? <>
+            <div className="recent-interview-main">
+              {!recentPractice && <div className="recent-interview-score"><strong>{recentMarks.total === null ? "—" : Math.round(recentMarks.total)}</strong><small>總分 / 100</small></div>}
+              <div className="recent-interview-info">
+                <h3>{recent.target ? `${recent.target.school} · ${recent.target.department}` : "免費基礎練習"}</h3>
+                <p>{recent.answers.length} 題 · {Math.floor(recentDuration / 60)} 分 {recentDuration % 60} 秒</p>
+                {recentPractice ? <Badge tone="gray">{recent.practicePlan === "free" ? "免費版題庫練習" : "題庫練習"}</Badge>
+                  : <Badge tone={recentMarks.total === null ? "gray" : "purple"}>{recentText ? "文字面試" : recentMarks.total === null ? "評分尚未完成" : `${grade(recentMarks.total)} 等第`}</Badge>}
+              </div>
+            </div>
+            {recentMetrics.length > 0 && <div className={`recent-interview-metrics${recentPractice ? " practice" : ""}`}>
+              {recentMetrics.map(({name, value}) => <div key={name}><small>{name}</small><strong>{value === null ? "—" : Math.round(value)}</strong></div>)}
+            </div>}
+          </> : <p>完成第一場模擬面試後，報告將顯示在這裡。</p>}
+        </Card>
         <Card className="docs-card"><div className="card-title"><div><h2>備審資料</h2><p>{target?target.school+" · "+target.department:"全部校系"}</p></div><Badge tone={latestPortfolio?.status==="ready"?"green":"gray"}>{status==="loading"?"載入中":status==="error"?"無法連線":latestPortfolio?statusText[latestPortfolio.status]??latestPortfolio.status:"尚未上傳"}</Badge></div><div className="doc-count"><span><Icon name="file" size={24}/></span><div><strong>{status==="ready"?(matching??[]).reduce((n,p)=>n+p.files.length,0)+" 份文件":"—"}</strong></div></div><button onClick={()=>go("upload")}>管理備審資料 <Icon name="arrow" size={16}/></button></Card>
       </div>
     </AppShell>
@@ -1134,7 +1155,7 @@ const schoolShortNames: Record<string, string> = {
   輔仁大學: "輔大",
 };
 
-function Profile({go, schools, setSchools}:{go:(p:Page)=>void;schools:ApplicationTarget[];setSchools:(targets:ApplicationTarget[])=>Promise<void>}) {
+function Profile({go, schools, setSchools, removeSchool}:{go:(p:Page)=>void;schools:ApplicationTarget[];setSchools:(targets:ApplicationTarget[])=>Promise<void>;removeSchool:(target:ApplicationTarget)=>Promise<void>}) {
   const [adding,setAdding]=useState(false);
   const [draft,setDraft]=useState<ApplicationTarget>({school:"",department:""});
   const duplicate=schools.some(s=>targetMatches(s,draft));
@@ -1154,6 +1175,15 @@ function Profile({go, schools, setSchools}:{go:(p:Page)=>void;schools:Applicatio
     } finally {
       setSaving(false);
     }
+  }
+  const {portfolios}=usePortfolioData();
+  async function remove(target:ApplicationTarget) {
+    if(saving || !window.confirm(`要移除「${target.school} · ${target.department}」嗎？`))return;
+    setSaving(true);
+    setSaveError("");
+    try { await removeSchool(target); }
+    catch (error) { setSaveError((error as Error).message); }
+    finally { setSaving(false); }
   }
   function move(index: number, step: number) {
     const next = index + step;
@@ -1177,7 +1207,7 @@ function Profile({go, schools, setSchools}:{go:(p:Page)=>void;schools:Applicatio
           <span className="item-index" title={`第 ${i+1} 志願`}>{i+1}</span>
           <div className="saved-school-field"><small>申請學校</small><strong>{s.school}</strong></div>
           <div className="saved-school-field"><small>申請科系</small><strong>{s.department}</strong></div>
-          <div className="school-order-actions"><button type="button" aria-label={`將第 ${i+1} 志願上移`} title="上移" disabled={saving || i===0} onClick={()=>move(i,-1)}>↑</button><button type="button" aria-label={`將第 ${i+1} 志願下移`} title="下移" disabled={saving || i===schools.length-1} onClick={()=>move(i,1)}>↓</button></div>
+          <div className="school-order-actions"><button type="button" aria-label={`將第 ${i+1} 志願上移`} title="上移" disabled={saving || i===0} onClick={()=>move(i,-1)}>↑</button><button type="button" aria-label={`將第 ${i+1} 志願下移`} title="下移" disabled={saving || i===schools.length-1} onClick={()=>move(i,1)}>↓</button>{portfolios?.some(portfolio=>targetMatches(portfolio,s))?<button type="button" className="school-text-action" onClick={()=>go("upload")}>管理備審</button>:<button type="button" className="school-text-action" disabled={saving||!portfolios} onClick={()=>void remove(s)}>刪除</button>}</div>
         </div>)}</div>
         {adding?<div className="school-add-panel"><div><h3>新增申請校系</h3><p>請確認學校與科系，儲存後不可修改。</p></div><div className="school-add-fields">
           <SearchSelect label="學校" kind="school" options={schoolNames} value={draft.school} onSelect={school=>setDraft({school,department:""})}/>
@@ -1190,7 +1220,7 @@ function Profile({go, schools, setSchools}:{go:(p:Page)=>void;schools:Applicatio
   </AppShell>;
 }
 
-function Upload({ go, schools }: { go: (p: Page) => void; schools: ApplicationTarget[] }) {
+function Upload({ go, schools, onTargetsChanged }: { go: (p: Page) => void; schools: ApplicationTarget[]; onTargetsChanged:()=>void }) {
   const account = useContext(AccountContext);
   const [asking, setAsking] = useState(false);
   // Free accounts see the page greyed out; clicking it asks whether to buy points.
@@ -1199,7 +1229,7 @@ function Upload({ go, schools }: { go: (p: Page) => void; schools: ApplicationTa
       <PageTitle eyebrow="備審資料" title="校系備審資料" desc="上傳備審資料為付費版功能。" />
       <div className="locked-feature">
         <div className="locked-feature-content" inert aria-hidden="true">
-          <PortfolioManager applicationTargets={schools} />
+          <Card className="portfolio-panel"><h2>個人文件庫</h2><p>上傳並選用各校系的備審資料。</p></Card>
         </div>
         <button type="button" className="locked-feature-cover" onClick={() => setAsking(true)}>
           <span className="locked-feature-badge"><Icon name="upload" size={22} /></span>
@@ -1210,7 +1240,7 @@ function Upload({ go, schools }: { go: (p: Page) => void; schools: ApplicationTa
       {asking && <div className="portfolio-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setAsking(false); }}>
         <div className="portfolio-modal" role="dialog" aria-modal="true" aria-labelledby="buy-points-title">
           <h2 id="buy-points-title">要購買點數嗎？</h2>
-          <p>上傳備審資料、依備審出題的個人化模擬面試與評分報告都屬於付費版功能。</p>
+          <p>上傳備審資料與開始新的個人化模擬面試屬於付費版功能。</p>
           <p className="portfolio-modal-hint">購買點數並由管理者加點後，帳號會自動切換為付費版，就能上傳備審資料。</p>
           <div className="portfolio-modal-actions">
             <button type="button" className="portfolio-secondary" onClick={() => setAsking(false)}>先不用</button>
@@ -1223,7 +1253,7 @@ function Upload({ go, schools }: { go: (p: Page) => void; schools: ApplicationTa
   return (
     <AppShell page="upload" go={go}>
       <PageTitle eyebrow="備審資料" title="校系備審資料" />
-      <PortfolioManager applicationTargets={schools} />
+      <PortfolioManager applicationTargets={schools} onTargetsChanged={onTargetsChanged} />
     </AppShell>
   );
 }
@@ -1423,9 +1453,12 @@ function Prepare({
 }) {
   const viewer = useContext(AccountContext);
   const paid = viewer?.planTier === "paid";
-  // Free accounts only have question bank practice; the full interview is a paid feature.
-  const [kind, setKind] = useState<InterviewKind>(() => { const k = requestedKind ?? (paid ? "full" : "practice"); requestedKind = undefined; return k; });
-  const practice = kind === "practice";
+  const [kind, setKind] = useState<InterviewKind>(() => {
+    const selected = paid ? requestedKind ?? "full" : "practice";
+    requestedKind = undefined;
+    return selected;
+  });
+  const practice = !paid || kind === "practice";
   const quota = usePracticeQuota();
   const practiceBlocked = practice && quota?.remaining === 0;
   const [selection, setSelection] = useState("");
@@ -1443,16 +1476,12 @@ function Prepare({
   const [retryState,setRetryState]=useState("");
   const [retryStarted,setRetryStarted]=useState(false);
   useEffect(()=>{setRetryState("");setRetryStarted(false);},[selection]);
-  // Each new interview costs 1 point; resuming an unfinished one for the same school and mode is free.
   const account = useContext(AccountContext);
   const [points, setPoints] = useState<number | null>(null);
-  const [unfinished, setUnfinished] = useState<{ target: ApplicationTarget; mode?: string | null; practice?: boolean }[]>([]);
   useEffect(() => {
     if (!account) return;
     void workspaceRequest<Account>("/api/account/me", "GET", undefined, account.id).then(p => setPoints(p.pointBalance)).catch(() => {});
-    void workspaceRequest<{ target: ApplicationTarget; mode?: string | null; practice?: boolean }[]>("/api/voice-interviews/active", "GET", undefined, account.id).then(setUnfinished).catch(() => {});
   }, [account?.id]);
-  const resumes = !practice && !!target && unfinished.some(u => !u.practice && targetMatches(u.target, target) && (!u.mode || u.mode === answerMode));
   const noPoints = points !== null && points < 1;
   useEffect(()=>{if(portfolio?.status!=="failed")setRetryStarted(false);},[portfolio?.status]);
   async function retryPortfolio(){
@@ -1490,8 +1519,8 @@ function Prepare({
     <AppShell page="dashboard" go={go}>
       <PageTitle
         eyebrow="面試前準備"
-        title="確認設定，準備開始"
-        desc="選擇本次面試校系與作答方式，再開始面試。"
+        title={paid ? "確認設定，準備開始" : "準備題庫練習"}
+        desc={paid ? "選擇本次面試校系與作答方式，再開始面試。" : "選擇本次練習的校系與作答方式。"}
       />
       <div className="prep-steps">
         <span className={target ? "done" : "active"}>
@@ -1514,15 +1543,15 @@ function Prepare({
       <div className="prep-layout">
         <div className="prep-main">
           <Card>
-            <div className="interview-kind-switch" role="group" aria-label="面試類型">
-              <button type="button" aria-pressed={!practice} onClick={() => setKind("full")}><strong>完整面試</strong><small>自我介紹＋2 個備審主題＋2 題常見題庫，使用 1 點{paid ? "" : "（付費版）"}</small></button>
+            {paid && <div className="interview-kind-switch" role="group" aria-label="面試類型">
+              <button type="button" aria-pressed={!practice} onClick={() => setKind("full")}><strong>完整面試</strong><small>自我介紹＋2 個備審主題＋2 題常見題庫，使用 1 點</small></button>
               <button type="button" aria-pressed={practice} onClick={() => setKind("practice")}><strong>題庫練習</strong><small>自我介紹＋3 題常見題庫，不需要備審、不扣點</small></button>
-            </div>
+            </div>}
             <div className="card-title">
               <div>
-                <Badge tone="purple">{practice ? "題庫練習" : "完整版面試"}</Badge>
+                <Badge tone="purple">{!paid ? "免費版題庫練習" : practice ? "題庫練習" : "完整版面試"}</Badge>
                 <h2>{target ? `${target.school} · ${target.department}` : "選擇本次面試校系"}</h2>
-                <p>{practice ? "常見題庫練習，依回答動態追問" : "個人化動態追問模式"}</p>
+                <p>{!paid ? "自我介紹與常見題只依回答中的關鍵字追問。" : practice ? "常見題庫練習，依回答動態追問" : "個人化動態追問模式"}</p>
               </div>
               <button className="text-button" onClick={() => go("profile")}>
                 管理申請校系
@@ -1539,12 +1568,11 @@ function Prepare({
                 </select>
               </label>
             ) : <p className="prep-target">請先到「申請校系」新增校系。</p>}
-            {!practice&&!paid&&<div className="rules-note">完整面試為付費版功能。<Button variant="secondary" onClick={()=>go("plans")}>查看購買方案</Button></div>}
             {!practice&&paid&&target&&status==="ready"&&portfolio&&portfolio.status!=="ready"&&<div className="rules-note" role="alert">{portfolio.status==="failed"&&!retryStarted?<><p>此校系的備審分析失敗，請重新分析後再開始模擬面試。</p><Button onClick={()=>void retryPortfolio()}>重新分析</Button></>:<p>此校系的備審資料正在分析中，請待分析完成後再開始模擬面試。</p>}{retryState&&<p>{retryState}</p>}<Button variant="secondary" onClick={()=>go("upload")}>返回備審管理</Button></div>}
             {!practice&&paid&&target&&status==="ready"&&!portfolio&&<div className="rules-note">此校系尚未上傳備審資料。<Button variant="secondary" onClick={()=>go("upload")}>前往上傳</Button></div>}
             <div className="rule-grid">
               {(practice ? [
-                ["clock", "練習時間", "約 12 分鐘"],
+                ["clock", "練習時間", "全場以 15 分鐘為基準"],
                 ["list", "練習內容", "自我介紹＋3 題常見題庫（依科系出題）"],
                 ["mic", "追問上限", "自介 1 次，常見題庫每題 2 次"],
                 ["shield", "點數", "不扣點"],
@@ -1563,18 +1591,26 @@ function Prepare({
                 </div>
               ))}
             </div>
-            <div className="rules-note">
-              <h3>作答時間提醒</h3>
-              <ul>
-                <li>
-                  自我介紹及其追問，每題可作答 <strong>90 秒</strong>。
-                </li>
-                <li>
-                  {practice ? "常見題庫" : "備審主題與常見題庫"}每題可作答 <strong>120 秒</strong>。
-                </li>
-                <li>全場共用 1 次重述機會，重述不另計題數。</li>
-                <li>全場基準時間剩餘不足 60 秒時停止出題。已提出的最後一題可用足單題作答時間。</li>
-              </ul>
+            <div className="prep-notes">
+              {practice && (
+                <section className="rules-note prep-result-note" aria-labelledby="practice-result-preview">
+                  <span className="prep-result-icon" aria-hidden="true"><Icon name="file" size={18} /></span>
+                  <div>
+                    <h3 id="practice-result-preview">題庫練習結果</h3>
+                    <p>{paid ? "完成後可在「面試紀錄」查看題目、回答原文與逐輪改善建議。" : "完成後可在「面試紀錄」回看作答，每道主問題與追問各有一則簡短建議。"}</p>
+                    {paid && <p className="prep-result-scoring">報告分開顯示相關度與完整度，不計總分。</p>}
+                  </div>
+                </section>
+              )}
+              <section className="rules-note prep-timing-note" aria-labelledby="prep-timing">
+                <h3 id="prep-timing">作答時間提醒</h3>
+                <ul>
+                  <li>自我介紹及其追問，每題可作答 <strong>90 秒</strong>。</li>
+                  <li>{practice ? "常見題庫" : "備審主題與常見題庫"}每題可作答 <strong>120 秒</strong>。</li>
+                  <li>全場共用 1 次重述機會，重述不另計題數。</li>
+                  <li>全場基準時間剩餘不足 60 秒時停止出題。已提出的最後一題可用足單題作答時間。</li>
+                </ul>
+              </section>
             </div>
           </Card>
           <Card>
@@ -1585,16 +1621,15 @@ function Prepare({
               </div>
             </div>
             <div className="answer-mode-options" role="group" aria-label="作答方式">
-              <button type="button" aria-pressed={answerMode==="voice"} onClick={()=>setAnswerMode("voice")}><Icon name="mic"/><strong>語音面試</strong><small>語音作答，提供整體評估與口語分析。</small></button>
+              <button type="button" aria-pressed={answerMode==="voice"} onClick={()=>setAnswerMode("voice")}><Icon name="mic"/><strong>語音面試</strong><small>{practice ? "使用麥克風口頭作答。" : "語音作答，提供整體評估與口語分析。"}</small></button>
               <button type="button" aria-pressed={answerMode==="text"} onClick={()=>{test.current?.cancel();meter.current?.stop();meter.current=null;test.current=null;setMic("idle");setMicMessage("");setCameraPreview(false);setCameraConsent(false);setAnswerMode("text");}}><Icon name="file"/><strong>文字面試</strong><small>文字作答，提供內容分析與改善建議。</small></button>
             </div>
-            {answerMode==="text"&&<div className="rules-note" role="alert"><strong>文字面試評分說明</strong><p>{practice?"題庫練習依回答相關度 50%、完整度 50% 計分，並提供逐題改善建議。文字作答不計口語表達，也不使用攝影機。":<>依回答完整度、相關度與有適用證據的備審一致性計算總分及 A～E 等第，並提供逐題改善建議。文字面試不計口語表達，也不使用攝影機。</>}</p></div>}
             {answerMode==="voice"&&<div className="device-row">
               <span className={`device-icon ${mic==="passed"?"success":""}`}><Icon name="mic"/></span>
               <div><strong>麥克風測試</strong><p role="status">{micMessage||"尚未進行測試"}</p><meter min={0} max={100} value={micLevel}/></div>
               <Button variant={mic==="passed"?"secondary":"primary"} onClick={testMicrophone} disabled={mic==="testing"}>{mic==="testing"?"測試中":mic==="passed"?"重新測試":"測試麥克風"}</Button>
             </div>}
-            {answerMode==="voice"&&<FaceAnalysisSetup selected={cameraPreview} onSelect={setCameraPreview}
+            {paid&&answerMode==="voice"&&<FaceAnalysisSetup selected={cameraPreview} onSelect={setCameraPreview}
               consent={cameraConsent} onConsent={setCameraConsent} cameraIcon={<Icon name="camera"/>}/>}
           </Card>
         </div>
@@ -1620,21 +1655,20 @@ function Prepare({
             </li>
           </ul>
           {practice ? <div className={`interview-cost ${practiceBlocked ? "short" : ""}`}>
-            <span>題庫練習 <b>不扣點</b>　{quota?.limit != null ? <>今天還可以練習 <b>{quota.remaining}</b> / {quota.limit} 次</> : "不限次數"}</span>
+            <span>題庫練習 <b>不扣點</b>　{paid ? "不限次數" : <>今天還可以練習 <b>{quota?.remaining ?? "—"}</b> / {quota?.limit ?? 3} 次</>}</span>
             {practiceBlocked && <button type="button" onClick={() => go("plans")}>今天的次數已用完，查看付費方案 ›</button>}
           </div> : <div className={`interview-cost ${noPoints ? "short" : ""}`}>
             <span>本場面試將使用 <b>1 點</b>　剩餘 <b>{points ?? "—"}</b> 點</span>
-            {resumes && <span className="interview-cost-note">這個校系還有未完成的面試，會保留在總覽的「未完成的面試」，可另外接續（不扣點）。</span>}
             {noPoints && <button type="button" onClick={() => go("plans")}>點數不足，查看購買方案 ›</button>}
           </div>}
           <Button className="full" disabled={practice ? (practiceBlocked || !target || !ready) : (!paid || noPoints || !target || !ready || status!=="ready" || portfolio?.status!=="ready")} onClick={() => {
             if (!target || !ready || !answerMode) return;
-            if (practice) onStart(target, answerMode, answerMode==="voice" && cameraPreview && cameraConsent, "practice");
+            if (practice) onStart(target, answerMode, paid && answerMode==="voice" && cameraPreview && cameraConsent, "practice");
             else if (portfolio?.status==="ready") onStart(target, answerMode, answerMode==="voice" && cameraPreview && cameraConsent, "full");
           }} icon="play">
             {practice ? "開始題庫練習" : "開始模擬面試"}
           </Button>
-          {status==="error"&&<p role="alert">無法確認備審狀態，請等待重新連線。</p>}
+          {!practice&&status==="error"&&<p role="alert">無法確認備審狀態，請等待重新連線。</p>}
           {!target ? <small>請先選擇面試校系</small> : !ready && <small>請先選擇作答方式；語音面試須完成麥克風測試</small>}
           <p className="simulation-note">語音僅用於模擬及分析；原始音訊不永久保存。</p>
         </Card>
@@ -1839,61 +1873,74 @@ const metricData = [
   ["口語表達", "10%", "78", "amber"],
 ];
 
-/** Question bank practice report: never a total score. Paid shows relevance and completeness per question with advice; free shows brief advice only. */
-function PracticeReport({session,detailed,reviewState,reviewError,onRetry,go,adminView}:{session:Session;detailed:boolean;reviewState:"idle"|"loading"|"failed";reviewError:string;onRetry:()=>void;go:(p:Page)=>void;adminView?:{owner:string;onBack:()=>void}}){
-  const rows=session.reportReview?.questions??[];
+function PracticeReport({session,marks,detailed,reviewState,reviewError,onRetry,go,adminView}:{session:Session;marks:Pick<ReturnType<typeof scores>,"completeness"|"relevance">;detailed:boolean;reviewState:"idle"|"loading"|"failed";reviewError:string;onRetry:()=>void;go:(p:Page)=>void;adminView?:{owner:string;onBack:()=>void}}){
   const pending=!session.reportReview?.complete;
-  const groups=(session.summary?.topics??[]).map((t,i)=>{
-    const turns=session.answers.map((a,j)=>({a,number:j+1,review:rows.find(r=>r.number===j+1)})).filter(x=>x.a.topicIndex===i);
-    return {title:t.title,intro:t.type==="自我介紹",turns,relevance:mean(turns.map(x=>x.review?.relevance)),completeness:mean(["trait","depth","exp"].map(k=>t.scores?.[k]))};
-  }).filter(g=>g.turns.length>0);
-  let questionNumber=0;
+  const groups=practiceTopics(session);
+  const plan = practiceHistoryPlan(session);
   const textMode=isTextSession(session);
   const seconds=session.summary?.elapsed_seconds??session.answers.reduce((n,a)=>n+a.duration,0);
   const date=session.completedAt?new Date(session.completedAt).toLocaleDateString("zh-TW"):"";
-  const kindLabel=(kind?:string)=>kind==="followup"?"追問":kind==="restate"?"重述":"主問題";
-  const metric=(label:string,value:number|null,na=false)=><div className="practice-metric">
-    <span>{label}</span>
-    <strong>{na?"不評估":value===null?(pending?"評分中":"—"):Math.round(value)}</strong>
-    {!na&&value!==null&&<Progress value={value} color={label==="相關度"?"purple":"blue"}/>}
-  </div>;
+  const commonCount = groups.filter(group => !group.intro).length;
+  const practicedContent = [groups.some(group => group.intro) ? "自我介紹" : "",
+    commonCount > 0 ? `${commonCount} 題常見題庫` : ""].filter(Boolean).join("＋");
+  const overallMetrics = [
+    { key: "completeness", label: "完整度", value: marks.completeness, note: "已評分的常見題平均" },
+    { key: "relevance", label: "相關度", value: marks.relevance, note: "已評分主題平均，含自我介紹" },
+  ];
+  const formatScore = (value: number | null) => value === null ? "—" : Math.round(value);
+  const reviewStatus = <>
+    {pending && reviewState === "loading" && <p className="practice-status" role="status">{detailed ? "正在產生逐題評分與改善建議…" : "正在產生練習建議…"}</p>}
+    {reviewState === "failed" && <p className="practice-status failed" role="alert">
+      {reviewError || "分析暫時失敗，原始回答已保存。"} <Button variant="secondary" onClick={onRetry}>重試</Button>
+    </p>}
+  </>;
   return <>
     <PageTitle eyebrow={adminView?"管理後台 · 題庫練習（唯讀）":"題庫練習"} title={adminView?`${adminView.owner} 的題庫練習`:"你的題庫練習報告"}
-      desc={[session.target?`${session.target.school} · ${session.target.department}`:"",date].filter(Boolean).join(" · ")}
+      desc={[session.target?`${session.target.school} · ${session.target.department}`:"",textMode?"文字面試":"語音面試",date].filter(Boolean).join(" · ")}
       action={adminView?<Button variant="secondary" onClick={adminView.onBack}>返回使用者</Button>:<div className="title-actions"><Button variant="secondary" onClick={()=>go("history")}>返回面試紀錄</Button><Button onClick={()=>goPrepare(go,"practice")} icon="plus">再練一次</Button></div>}/>
-    <Card className="practice-summary">
-      <div className="practice-summary-stats">
-        <div><small>作答方式</small><strong>{textMode?"文字作答":"語音作答"}</strong></div>
-        <div><small>練習內容</small><strong>{groups.some(g=>g.intro)?"自我介紹＋":""}{groups.filter(g=>!g.intro).length} 題常見題庫</strong></div>
-        <div><small>作答時間</small><strong>{Math.floor(seconds/60)} 分 {Math.round(seconds%60)} 秒</strong></div>
-      </div>
-      <p className="practice-summary-note"><Badge tone="gray">不打總分</Badge>{detailed?"每題列出相關度、完整度與每一輪問答的改善建議。":"以下是每題的練習建議。"}</p>
-      {pending&&reviewState==="loading"&&<p className="practice-status" role="status">AI 正在逐題產生建議，請稍候…</p>}
-      {reviewState==="failed"&&<p className="practice-status failed" role="alert">{reviewError||"建議暫時產生失敗，原始回答已保存。"} <Button variant="secondary" onClick={onRetry}>重試</Button></p>}
-      {!detailed&&<p className="practice-upgrade">付費版可以看到每題的相關度、完整度，以及每一輪追問的建議。<button type="button" onClick={()=>go("plans")}>查看購買方案 ›</button></p>}
-    </Card>
-    <div className="practice-topics">
-      {groups.map((g,i)=>{
-        const advice=g.turns.map(x=>reportText(x.review?.advice??"")).filter(Boolean);
-        const label=g.intro?"自我介紹":`常見題庫 ${++questionNumber}`;
-        return <Card key={i} className="practice-topic">
-          <header className="practice-topic-head">
-            <span className="practice-topic-number">{g.intro?"自":questionNumber}</span>
-            <div className="practice-topic-title">
-              <small>{label}{!g.intro&&g.title?` · ${g.title.replace(/^常見題庫・/,"")}`:""}</small>
-              <h3>{g.turns[0].a.question}</h3>
+      <div className={`report-summary${detailed ? "" : " practice-advice-summary"}`}>
+        <Card className="practice-result-card">
+          <div className="card-title">
+            <h2>本次面試結果</h2>
+            <div className="title-actions">
+              <Badge tone={plan === "paid" ? "purple" : plan === "free" ? "blue" : "gray"}>{practicePlanLabels[plan]}</Badge>
+              <Badge tone={session.finished ? "green" : "gray"}>{session.finished ? "已完成" : "未完成"}</Badge>
             </div>
-            {detailed&&<div className="practice-metrics">{metric("相關度",g.relevance)}{metric("完整度",g.completeness,g.intro)}</div>}
-          </header>
-          {detailed?<ol className="practice-timeline">{g.turns.map(x=><li key={x.number} className={x.a.kind==="followup"?"followup":""}>
-            <div className="practice-turn-label"><span>{kindLabel(x.a.kind)}</span>{x.a.kind&&x.a.kind!=="main"&&<p>{x.a.question}</p>}</div>
-            <p className="practice-answer">{x.a.text||"未作答"}</p>
-            {x.review?.advice&&<p className="practice-advice"><b>建議</b><span>{reportText(x.review.advice)}</span></p>}
-          </li>)}</ol>
-          :<p className="practice-advice"><b>建議</b><span>{advice[advice.length-1]??(pending?"正在產生建議…":"先用一句話直接回答題目，再補充一個具體例子。")}</span></p>}
-        </Card>;
-      })}
-    </div>
+          </div>
+          {detailed ? <dl className="practice-result-metrics">
+            {overallMetrics.map(({ key, label, value, note }) => <div key={key} className="practice-result-metric">
+              <dt>{label}</dt>
+              <dd>
+                <div className={`big-score practice-score-ring ${key}`} style={{background: `conic-gradient(var(--practice-ring-color) ${value ?? 0}%, #f0e8f2 0)`}}>
+                  <span><strong>{formatScore(value)}</strong><small>{value === null ? (reviewState === "loading" ? "評分中" : "未評分") : "/ 100"}</small></span>
+                </div>
+                <small className="practice-result-note">{note}</small>
+              </dd>
+            </div>)}
+          </dl> : <>
+            {practicedContent && <div className="practice-result-content"><small>練習內容</small><strong>{practicedContent}</strong></div>}
+            {reviewStatus}
+          </>}
+        </Card>
+        <div className="stat-cards">
+          <Card><Icon name="clock"/><span><small>作答時間</small><strong>{Math.floor(seconds / 60)} 分 {Math.floor(seconds % 60)} 秒</strong></span></Card>
+          <Card><Icon name="mic"/><span><small>作答題數</small><strong>{session.answers.length} 題</strong></span></Card>
+          <Card><Icon name="list"/><span><small>作答主題</small><strong>{groups.length} 個</strong></span></Card>
+        </div>
+      </div>
+      {detailed && <Card className="metrics-card">
+        <div className="card-title"><h2>各主題得分</h2></div>
+        {groups.length ? <table className="practice-score-table">
+          <thead><tr><th scope="col">主題</th><th scope="col">完整度</th><th scope="col">相關度</th></tr></thead>
+          <tbody>{groups.map((group, index) => <tr key={index}>
+            <th scope="row">{group.title}</th>
+            <td>{group.intro ? <span className="practice-score-na">不適用</span> : formatScore(group.completeness)}</td>
+            <td>{formatScore(group.relevance)}</td>
+          </tr>)}</tbody>
+        </table> : <p>尚無作答紀錄。</p>}
+        {reviewStatus}
+      </Card>}
+      <FollowupAnalysis session={session} adviceOnly={!detailed} advicePending={pending && reviewState === "loading"}/>
   </>;
 }
 
@@ -1901,11 +1948,10 @@ function Report({go,free=false,session:initial,adminView}:{go:(p:Page)=>void;fre
   const [session,setSession]=useState(initial);
   const [reviewState,setReviewState]=useState<"idle"|"loading"|"failed">("idle");
   const [reviewError,setReviewError]=useState("");
-  const viewer=useContext(AccountContext);
   async function review(){if(!session||free||adminView)return;setReviewState("loading");setReviewError("");const url=`/api/voice-interviews/${session.id}`;const save=(result:Session)=>{const updated={...result,completedAt:session.completedAt??result.completedAt,dateEstimated:session.completedAt?session.dateEstimated:result.dateEstimated};setSession(updated);return updated;};try{const existing=await fetch(url);if(existing.ok){const current=save(await existing.json());if(current.reportReview?.complete){setReviewState("idle");return;}}const res=await fetch(`${url}/review`,{method:"POST"});if(!res.ok){const data=await res.json().catch(()=>({}));throw Error(data.error||"AI 評分暫時失敗");}save(await res.json());setReviewState("idle");}catch(e){setReviewError(e instanceof Error?e.message:"AI 評分暫時失敗");try{const partial=await fetch(url);if(partial.ok)save(await partial.json());}catch{}setReviewState("failed");}}
   useEffect(()=>{if(session?.finished&&!free&&!adminView&&!session.reportReview?.complete)void review();},[session?.id]);
   useEffect(()=>{
-    if(adminView||!initial?.finished||free||!initial.reportReview?.complete||initial.answers.some(a=>a.analysisScores))return;
+    if(adminView||!initial?.finished||free||(initial.practice&&initial.practicePlan!=="paid")||!initial.reportReview?.complete||initial.answers.some(a=>a.analysisScores))return;
     const controller=new AbortController();
     void fetch(`/api/voice-interviews/${initial.id}`,{signal:controller.signal}).then(async res=>{
       if(!res.ok)return;const data:Session=await res.json();
@@ -1938,9 +1984,8 @@ function Report({go,free=false,session:initial,adminView}:{go:(p:Page)=>void;fre
   const reportContext=session?.target?`${session.target.school} · ${session.target.department}`:free?"免費基礎練習":"面試紀錄";
   if(!session)return <AppShell page="history" go={go}><PageTitle eyebrow="面試分析報告" title="尚未選擇面試紀錄"/><Button onClick={()=>go("history")}>查看面試紀錄</Button></AppShell>;
   if(session.practice){
-    // Paid accounts (and administrators) see each question's relevance and completeness; free accounts only brief advice.
-    const detailed=viewer?.planTier==="paid"||!!viewer?.isAdmin||!!adminView;
-    const body=<PracticeReport session={session} detailed={detailed} reviewState={reviewState} reviewError={reviewError} onRetry={()=>void review()} go={go} adminView={adminView}/>;
+    const detailed=session.practicePlan==="paid";
+    const body=<PracticeReport session={session} marks={marks} detailed={detailed} reviewState={reviewState} reviewError={reviewError} onRetry={()=>void review()} go={go} adminView={adminView}/>;
     return adminView?body:<AppShell page="history" go={go}>{body}</AppShell>;
   }
   const reportBody=<>
@@ -1951,10 +1996,11 @@ function Report({go,free=false,session:initial,adminView}:{go:(p:Page)=>void;fre
     <FollowupAnalysis session={session}/>
     <div className={`report-grid report-score-cards${textMode?" text-mode":""}`}><Card><div className="card-title"><div><h2>回答完整度</h2><p>各主題最後一輪累積分析的平均</p></div><strong className="section-score">{completeness===null?"—":display(completeness)}</strong></div>{dimensionScores.map(d=><div className="submetric" key={d.key}><span>{d.label}<strong>{d.score??"未評估"}</strong></span>{d.score!==null&&<Progress value={d.score}/>}</div>)}</Card>
       <Card>
-        <div className="card-title"><div><h2>整場備審一致性</h2><p>以 100 分起算，依已確認差異扣分。</p></div>
+        <div className="card-title"><div><h2>備審一致性</h2><p>{(session.reportReview?.version ?? 0) >= 4 ? "各主題從 100 分起算。總覽顯示可評分主題的平均。" : "以 100 分起算，依已確認差異扣分。"}</p></div>
           <strong className="section-score">{marks.consistency===null?(session.reportReview?.complete?"不適用":"等待評分"):display(marks.consistency)}</strong>
         </div>
-        {!!session.reportReview?.consistencySummary?.findings.length && <ul>{session.reportReview.consistencySummary.findings.map(finding => <li key={finding.fact}>
+        {(session.reportReview?.version ?? 0) >= 4 && marks.topics.filter(topic => topic.consistency !== null).map((topic, index) => <div className="submetric" key={index}><span>{topic.title}<strong>{display(topic.consistency)}</strong></span></div>)}
+        {!!session.reportReview?.consistencySummary?.findings.length && <ul>{session.reportReview.consistencySummary.findings.map((finding, index) => <li key={index}>
           <strong>第 {finding.number} 題 · 扣 {finding.deduction} 分</strong>
           <p>{reportText(finding.fact)}</p>
           <p>備審原文：{finding.portfolio_quote}</p>
@@ -1969,9 +2015,7 @@ function Report({go,free=false,session:initial,adminView}:{go:(p:Page)=>void;fre
   return adminView?reportBody:<AppShell page="history" go={go}>{reportBody}</AppShell>;
 }
 
-function GrowthTrend({records:all}:{records:Session[]}){
-  // Question bank practice is not scored, so it is not part of the trend.
-  const records=all.filter(r=>!r.practice);
+function GrowthTrend({records, practice}:{records:Session[];practice:boolean}){
   const [mode,setMode]=useState<"voice"|"text">(()=>
     records.some(r=>!r.id.startsWith("free-")&&!isTextSession(r)) ? "voice" :
       records.some(r=>!r.id.startsWith("free-")&&isTextSession(r)) ? "text" : "voice"
@@ -1982,7 +2026,9 @@ function GrowthTrend({records:all}:{records:Session[]}){
   const labels=[...new Set(modeRecords.filter(r=>r.target).map(r=>`${r.target!.school} · ${r.target!.department}`))];
   const rows=modeRecords.filter(r=>filter==="all"||`${r.target?.school} · ${r.target?.department}`===filter).sort((a,b)=>(a.completedAt||"").localeCompare(b.completedAt||""));
   const series=[{key:"total",name:"總分",color:"#8153b7"},{key:"completeness",name:"完整度",color:"#3b82b6"},{key:"relevance",name:"相關度",color:"#d55b8c"},{key:"consistency",name:"一致性",color:"#2c9a83"},{key:"oral",name:"口語",color:"#d39a35"}] as const;
-  const visibleSeries=series.filter(line=>!textMode||line.key!=="oral");
+  const visibleSeries=series.filter(line=>practice
+    ? line.key==="completeness"||line.key==="relevance"
+    : !textMode||line.key!=="oral");
   const points=rows.map(r=>scores(r));const x=(i:number)=>rows.length===1?350:45+i*610/Math.max(1,rows.length-1);const y=(n:number)=>210-n*1.8;
   const baseline = points[0];
   const baselineChart = baseline && <div className="growth-baseline" role="group" aria-label="單場面試分數">
@@ -2000,21 +2046,62 @@ function GrowthTrend({records:all}:{records:Session[]}){
   </div>;
   return <Card className="growth-card"><div className="card-title"><div><h2>歷史成長趨勢</h2><p>比較同一作答模式的歷次成績</p></div><div className="title-actions"><select aria-label="篩選面試模式" value={mode} onChange={e=>{setMode(e.target.value==="text"?"text":"voice");setFilter("all");}}><option value="voice">語音面試</option><option value="text">文字面試</option></select><select aria-label="篩選校系" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">全部校系</option>{labels.map(l=><option key={l}>{l}</option>)}</select></div></div>{rows.length?<>{rows.length>1?<div className="growth-chart"><svg viewBox="0 0 700 245" role="img" aria-label="歷次面試分數走勢">{[0,25,50,75,100].map(n=><g key={n}><text x="7" y={y(n)+4} fontSize="13" fill="#84768d">{n}</text><line x1="45" x2="655" y1={y(n)} y2={y(n)} stroke="#e7dfea"/></g>)}{visibleSeries.map(line=><g key={line.key}>{points.map((p,i)=>{const v=p[line.key],prior=i?points[i-1][line.key]:null;return v===null?null:<g key={i}>{prior!==null&&<line x1={x(i-1)} y1={y(prior)} x2={x(i)} y2={y(v)} stroke={line.color} strokeWidth="2.5"/>}<circle cx={x(i)} cy={y(v)} r="4" fill={line.color}><title>{`${line.name}：${Math.round(v)} 分`}</title></circle></g>;})}</g>)}{rows.map((r,i)=><text key={r.id} x={x(i)} y="230" textAnchor="middle" fontSize="13" fill="#84768d">{i+1}</text>)}</svg></div>:baselineChart}{rows.length>1&&<div className="growth-legend">{visibleSeries.map(l=><span key={l.key}><i style={{background:l.color}}/>{l.name}</span>)}</div>}<div style={{overflowX:"auto"}}><table className="growth-table"><thead><tr><th>場次／日期</th><th>校系</th>{visibleSeries.map(l=><th key={l.key}>{l.name}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={r.id}><td title={r.dateEstimated?"舊紀錄的最後保存日期":"面試完成日期"}>{i+1} · {r.completedAt?new Date(r.completedAt).toLocaleDateString("zh-TW"):"未記錄"}</td><td>{r.target?.school} · {r.target?.department}</td>{visibleSeries.map(l=><td key={l.key}>{points[i][l.key]===null?"—":Math.round(points[i][l.key]!)}</td>)}</tr>)}</tbody></table></div>{points.some(p=>visibleSeries.some(l=>p[l.key]===null))&&<small>— 表示尚無評分或該面試模式不提供此項。</small>}</>:<p>目前尚無本校系完成的個人化面試。</p>}</Card>;
 }
-function History({go,onSelect}:{go:(p:Page)=>void;onSelect:(session:Session)=>void}) {
-  const { records, status } = useInterviewHistory();
-  if (status !== "ready" && !records.length) {
+function History({ go, onSelect, kind, onKindChange, plan, onPlanChange }: {
+  go: (page: Page) => void;
+  onSelect: (session: Session) => void;
+  kind: InterviewKind;
+  onKindChange: (kind: InterviewKind) => void;
+  plan: PracticeHistoryPlan;
+  onPlanChange: (plan: PracticeHistoryPlan) => void;
+}) {
+  const { records: allRecords, status } = useInterviewHistory();
+  const paid = useContext(AccountContext)?.planTier === "paid";
+  if (status !== "ready" && !allRecords.length) {
     return <AppShell page="history" go={go}><p role="status">{status === "loading" ? "正在載入面試紀錄…" : "無法讀取面試紀錄，請重新整理後再試。"}</p></AppShell>;
   }
-  const duration=records.reduce((sum,r)=>sum+r.answers.reduce((n,a)=>n+(Number.isFinite(a.duration)?a.duration:0),0),0);
+  const showFullHistory = paid || allRecords.some(record => !isPracticeSession(record));
+  const practice = !showFullHistory || kind === "practice";
+  const practiceRecords = allRecords.filter(isPracticeSession);
+  const planCounts = { free: 0, paid: 0, legacy: 0 };
+  for (const record of practiceRecords) planCounts[practiceHistoryPlan(record)]++;
+  const availablePlans: PracticeHistoryPlan[] = planCounts.legacy ? ["free", "paid", "legacy"] : ["free", "paid"];
+  const selectedPlan = plan === "legacy" && !planCounts.legacy ? (paid ? "paid" : "free") : plan;
+  const records = practice ? practiceRecords.filter(record => practiceHistoryPlan(record) === selectedPlan)
+    : allRecords.filter(record => !isPracticeSession(record));
+  const trendRecords = !practice || selectedPlan === "paid" ? records : [];
+  const duration = Math.round(records.reduce((sum, record) => sum + record.answers.reduce(
+    (seconds, answer) => seconds + (Number.isFinite(answer.duration) ? answer.duration : 0), 0
+  ), 0));
+  const label = practice ? `${practicePlanLabels[selectedPlan]}題庫練習` : "完整面試";
+  const startKind = paid && !practice ? "full" : "practice";
+  const startLabel = startKind === "full" ? "完整面試" : `${paid ? "付費版" : "免費版"}題庫練習`;
   return <AppShell page="history" go={go}>
-    <PageTitle eyebrow="面試紀錄" title="回顧你的練習" desc="查看歷次面試報告與成長趨勢。" action={<Button icon="plus" onClick={()=>go("prepare")}>開始新的模擬面試</Button>}/>
-    <div className="history-stats">
-      <Card><span><Icon name="mic"/></span><div><small>累積面試</small><strong>{records.length} 場</strong></div></Card>
-      <Card><span><Icon name="clock"/></span><div><small>累積作答</small><strong>{Math.floor(duration/60)} 分 {Math.round(duration%60)} 秒</strong></div></Card>
-      <Card><span><Icon name="chart"/></span><div><small>語音／文字最佳成績</small><strong>{[false,true].map(textMode=>{const totals=records.filter(r=>isTextSession(r)===textMode).map(r=>scores(r).total).filter((x):x is number=>x!==null);return totals.length?Math.round(Math.max(...totals)):"—";}).join(" ／ ")}</strong></div></Card>
-    </div>
-    {records.length>0&&<GrowthTrend records={records}/>}
-    {records.length?<VoiceHistory records={records} onSelect={onSelect}/>:<Card className="interview-history-card history-empty"><span className="history-empty-icon"><Icon name="clock" size={28}/></span><h2>尚無面試紀錄</h2><p>完成第一場練習或模擬面試後，這裡會列出每一場的逐題報告與評分。</p><p><b>題庫練習</b>：自我介紹＋依科系抽 3 題常見題庫，不需要備審、不扣點。<b>完整面試</b>：自我介紹＋備審主題＋常見題庫，使用 1 點。</p><InterviewChoice go={go} first/></Card>}
+    <PageTitle eyebrow="面試紀錄" title={showFullHistory ? "回顧你的練習" : "題庫練習紀錄"}
+      action={<Button icon="plus" onClick={() => goPrepare(go, startKind)}>開始{startLabel}</Button>}/>
+    {showFullHistory && <div className="history-kind-picker" role="group" aria-label="紀錄類型">
+      <button type="button" aria-pressed={!practice} onClick={() => onKindChange("full")}>完整面試</button>
+      <button type="button" aria-pressed={practice} onClick={() => onKindChange("practice")}>題庫練習</button>
+    </div>}
+    {practice && <Card className="practice-history-filter">
+      <div><h2>練習版本</h2><p>依開始練習當時的方案分類</p></div>
+      <div className="practice-history-options" role="group" aria-label="題庫紀錄版本">
+        {availablePlans.map(option => <button key={option} type="button" aria-pressed={selectedPlan === option}
+          onClick={() => onPlanChange(option)}>{practicePlanLabels[option]}<span>{planCounts[option]} 場</span></button>)}
+      </div>
+    </Card>}
+    {records.length > 0 ? <>
+      <div className={`history-stats${practice ? " practice-history-stats" : ""}`}>
+        <Card><span><Icon name="mic"/></span><div><small>累積場次</small><strong>{records.length} 場</strong></div></Card>
+        <Card><span><Icon name="clock"/></span><div><small>累積作答</small><strong>{Math.floor(duration / 60)} 分 {duration % 60} 秒</strong></div></Card>
+        {!practice && <Card><span><Icon name="chart"/></span><div><small>語音／文字最佳成績</small><strong>{[false,true].map(textMode=>{const totals=records.filter(r=>isTextSession(r)===textMode).map(r=>scores(r).total).filter((x):x is number=>x!==null);return totals.length?Math.round(Math.max(...totals)):"—";}).join(" ／ ")}</strong></div></Card>}
+      </div>
+      {trendRecords.length > 0 && <GrowthTrend key={practice ? selectedPlan : "full"} records={trendRecords} practice={practice}/>}
+      <VoiceHistory records={records} onSelect={onSelect}/>
+    </> : <Card className="interview-history-card history-empty">
+      <span className="history-empty-icon"><Icon name="clock" size={28}/></span>
+      <h2>{status === "error" ? `無法讀取${label}紀錄` : `尚無${label}紀錄`}</h2>
+      <p>{status === "error" ? "請重新整理後再試。" : `完成一場${label}後，就能在這裡查看報告。`}</p>
+    </Card>}
   </AppShell>;
 }
 function Settings({ go, needsName, onSaved, onAccount }: {
@@ -2102,6 +2189,8 @@ export default function App() {
   const [startRequestId,setStartRequestId] = useState<string>();
   const [interviewPractice,setInterviewPractice] = useState(false);
   const [selectedReport,setSelectedReport] = useState<Session>();
+  const [historyKind, setHistoryKind] = useState<InterviewKind>();
+  const [historyPracticePlan, setHistoryPracticePlan] = useState<PracticeHistoryPlan>();
   const [interviewMode, setInterviewMode] = useState<"voice" | "text">("voice");
   const [interviewCameraPreview,setInterviewCameraPreview]=useState(false);
   useEffect(() => {
@@ -2111,12 +2200,32 @@ export default function App() {
     }).catch(() => {});
     return () => { current = false; };
   }, []);
-  const go = (next: Page) => {
+  const [finishPrevious,setFinishPrevious] = useState<ActiveSession>();
+  const [checkingInterview,setCheckingInterview] = useState(false);
+  const [interviewGateError,setInterviewGateError] = useState("");
+  const interviewGateBusy = useRef(false);
+  const go = (next: Page, readyToPrepare = false) => {
+    if (next === "prepare" && account && !account.isAdmin && account.name.trim() && !readyToPrepare) {
+      if (interviewGateBusy.current) return;
+      interviewGateBusy.current = true;
+      setCheckingInterview(true);
+      setInterviewGateError("");
+      void activeInterviews().then(([active]) => {
+        if (active) setFinishPrevious(active);
+        else go("prepare", true);
+      }).catch(error => setInterviewGateError(error.message)).finally(() => {
+        interviewGateBusy.current = false;
+        setCheckingInterview(false);
+      });
+      return;
+    }
     if (next === "logout") {
       void workspaceRequest("/api/account/logout", "POST").then(() => {
         setAccount(null);
         setAccountError("");
         setSelectedReport(undefined);
+        setHistoryKind(undefined);
+        setHistoryPracticePlan(undefined);
         setResumeId(undefined);
         setInterviewTarget(undefined);
         setPendingInterview(undefined);
@@ -2139,7 +2248,65 @@ export default function App() {
     setPage(next);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
+  function openHistory(kind: InterviewKind, plan?: PracticeHistoryPlan) {
+    setHistoryKind(kind);
+    if (plan) setHistoryPracticePlan(plan);
+    go("history");
+  }
+  function reportNavigation(session?: Session) {
+    return (next: Page) => {
+      if (next === "history" && session) {
+        if (isPracticeSession(session)) openHistory("practice", practiceHistoryPlan(session));
+        else openHistory("full");
+      }
+      else go(next);
+    };
+  }
+  async function abandonAndPrepare() {
+    if (!finishPrevious || interviewGateBusy.current) return;
+    interviewGateBusy.current = true;
+    setCheckingInterview(true);
+    setInterviewGateError("");
+    try {
+      await abandonInterview(finishPrevious.id);
+      const [active] = await activeInterviews();
+      setFinishPrevious(active);
+      if (!active) go("prepare", true);
+    } catch (error) {
+      setInterviewGateError((error as Error).message);
+    } finally {
+      interviewGateBusy.current = false;
+      setCheckingInterview(false);
+    }
+  }
+
+  function interviewGate() {
+    if (!finishPrevious && !interviewGateError) return null;
+    return <div className="portfolio-modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!checkingInterview){setFinishPrevious(undefined);setInterviewGateError("");}}}>
+      <div className="portfolio-modal" role="dialog" aria-modal="true" aria-labelledby="interview-choice">
+        <h2 id="interview-choice">{finishPrevious?"你還有一場未完成的面試":"暫時無法開始面試"}</h2>
+        {finishPrevious&&<p className="portfolio-modal-target">{finishPrevious.target.school} · {finishPrevious.target.department} · 第 {finishPrevious.questionNumber} 題</p>}
+        {interviewGateError&&<p role="alert" className="admin-error">{interviewGateError}</p>}
+        <div className={`portfolio-modal-actions${finishPrevious?" interview-choice-actions":""}`}>
+          {!finishPrevious?<button className="portfolio-secondary" onClick={()=>setInterviewGateError("")}>關閉</button>:<>
+            <button type="button" className="portfolio-danger" disabled={checkingInterview} onClick={()=>void abandonAndPrepare()}>{checkingInterview?"處理中…":"放棄上次面試"}</button>
+            <button type="button" className="voice-action-btn" disabled={checkingInterview} onClick={()=>{
+              requestedKind=undefined;
+              setInterviewTarget(finishPrevious.target);
+              setInterviewCameraPreview(false);
+              setResumeId(finishPrevious.id);
+              setFinishPrevious(undefined);
+              setInterviewGateError("");
+              go("interview");
+            }}>接續上次面試</button>
+          </>}
+        </div>
+      </div>
+    </div>;
+  }
+
   function view() {
+    const dashboard = <Dashboard go={go} schools={schools} onHistory={openHistory} onResume={(target,id)=>{setInterviewMode("voice");setInterviewCameraPreview(false);setInterviewTarget(target);setResumeId(id);go("interview");}} />;
     switch (page) {
       case "landing":
         return <Landing go={go} />;
@@ -2148,13 +2315,13 @@ export default function App() {
       case "register":
         return <Auth key="register" mode="register" go={go} onAuthenticated={onAuthenticated} />;
       case "dashboard":
-        return <Dashboard go={go} schools={schools} onResume={(target,id)=>{setInterviewMode("voice");setInterviewCameraPreview(false);setInterviewTarget(target);setResumeId(id);go("interview");}} />;
+        return dashboard;
       case "plans":
         return <PurchasePlans go={go} />;
       case "profile":
-        return <Profile go={go} schools={schools} setSchools={setSchools} />;
+        return <Profile go={go} schools={schools} setSchools={setSchools} removeSchool={async target=>{if(account)setAccount(await workspaceRequest<Account>("/api/account/remove-target","POST",target,account.id));}} />;
       case "upload":
-        return <Upload go={go} schools={schools} />;
+        return <Upload go={go} schools={schools} onTargetsChanged={()=>void refreshAccount()} />;
       case "analysis":
         return <Analysis go={go} />;
       case "prepare":
@@ -2168,24 +2335,26 @@ export default function App() {
           go("interview");
         }} />;
       case "interview":
-        return <VoiceInterview accountId={account!.id} target={interviewTarget} mode={interviewMode} cameraPreview={interviewCameraPreview} resumeId={resumeId} startRequestId={resumeId?undefined:startRequestId} practice={interviewPractice} onExit={() => go("dashboard")} renderReport={session=><Report go={go} session={session} free={session.id.startsWith("free-")}/>} />;
+        return <VoiceInterview accountId={account!.id} target={interviewTarget} mode={interviewMode} allowCamera={account!.planTier === "paid"} cameraPreview={interviewCameraPreview} resumeId={resumeId} startRequestId={resumeId?undefined:startRequestId} practice={interviewPractice} onExit={() => go("dashboard")} renderReport={session=><Report go={reportNavigation(session)} session={session} free={session.id.startsWith("free-")}/>} />;
       case "report":
-        return <Report go={go} session={selectedReport} free={selectedReport?.id.startsWith("free-")} />;
+        return <Report go={reportNavigation(selectedReport)} session={selectedReport} free={selectedReport?.id.startsWith("free-")} />;
       case "freeReport":
-        return <Report go={go} free session={selectedReport} />;
+        return <Report go={reportNavigation(selectedReport)} free session={selectedReport} />;
       case "history":
-        return <History go={go} onSelect={session=>{setSelectedReport(session);go("report");}} />;
+        return <History go={go} kind={historyKind ?? (account?.planTier === "paid" ? "full" : "practice")}
+          plan={historyPracticePlan ?? (account?.planTier === "paid" ? "paid" : "free")} onPlanChange={setHistoryPracticePlan}
+          onKindChange={setHistoryKind} onSelect={session=>{setSelectedReport(session);go("report");}} />;
       case "guide":
         if (account?.isAdmin) return <AppShell page="guide" go={go}><PageTitle eyebrow="管理" title="編輯使用說明" desc="修改使用者看到的使用說明與常見問題，儲存後立即生效。" /><GuideEditor accountId={account.id} /></AppShell>;
         return <AppShell page="guide" go={go}><PageTitle eyebrow="使用說明" title="MAINSU 使用說明書" desc="查看帳號可用功能的操作方式與常見問題。" /><UserGuide isPaid={account?.planTier === "paid"} onNavigate={go} /></AppShell>;
       case "admin":
-        if (!account?.isAdmin) return <Dashboard go={go} schools={schools} onResume={(target,id)=>{setInterviewMode("voice");setInterviewCameraPreview(false);setInterviewTarget(target);setResumeId(id);go("interview");}} />;
+        if (!account?.isAdmin) return dashboard;
         return <AppShell page="admin" go={go}><PageTitle eyebrow="管理" title="使用者與點數" desc="搜尋使用者、加點或扣點、刪除使用者的備審資料。" /><AdminPanel key="users" tab="users" accountId={account.id} renderReport={(session,owner,onBack)=><Report go={go} session={session} free={session.id.startsWith("free-")} adminView={{owner,onBack}}/>} /></AppShell>;
       case "adminPlans":
-        if (!account?.isAdmin) return <Dashboard go={go} schools={schools} onResume={(target,id)=>{setInterviewMode("voice");setInterviewCameraPreview(false);setInterviewTarget(target);setResumeId(id);go("interview");}} />;
+        if (!account?.isAdmin) return dashboard;
         return <AppShell page="adminPlans" go={go}><PageTitle eyebrow="管理" title="方案內容" desc="修改首頁與「購買方案」頁顯示的點數方案、價格與特色。" /><PlansEditor accountId={account.id} /></AppShell>;
       case "adminDeletions":
-        if (!account?.isAdmin) return <Dashboard go={go} schools={schools} onResume={(target,id)=>{setInterviewMode("voice");setInterviewCameraPreview(false);setInterviewTarget(target);setResumeId(id);go("interview");}} />;
+        if (!account?.isAdmin) return dashboard;
         return <AppShell page="adminDeletions" go={go}><PageTitle eyebrow="管理" title="備審刪除申請" desc="審核使用者送出的備審刪除申請。" /><AdminPanel key="deletions" tab="deletions" accountId={account.id} renderReport={()=>null} /></AppShell>;
       case "settings":
         return <Settings go={go} onAccount={setAccount} needsName={!!pendingInterview} onSaved={()=>{if(pendingInterview)go(pendingInterview);}} />;
@@ -2193,6 +2362,6 @@ export default function App() {
   }
   return <AccountRefreshContext.Provider value={refreshAccount}><AccountContext.Provider value={account} key={account?.id}>
     {accountError && <p role="alert">{accountError}</p>}
-    {view()}
+    {view()}{interviewGate()}
   </AccountContext.Provider></AccountRefreshContext.Provider>;
 }

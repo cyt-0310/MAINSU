@@ -4,16 +4,19 @@ from report_review import consistency_summary, evaluate, QuestionReview, ReviewB
 
 
 class ReportReviewTests(unittest.TestCase):
-    def test_consistency_deducts_distinct_confirmed_facts_at_session_level(self):
-        def row(num, fact, deduction):
-            return {'number': num, 'consistencyStatus': 'confirmed',
+    def test_consistency_deducts_distinct_confirmed_facts_per_topic(self):
+        def row(num, fact, deduction, topic=0):
+            return {'number': num, 'topicIndex': topic, 'consistencyStatus': 'confirmed',
                     'differences': [{'fact': fact, 'portfolio_quote': 'source', 'deduction': deduction}]}
-        rows = [row(1, 'role', 20), row(2, ' role ', 20), row(3, 'result', 10), row(4, 'detail', 5),
-                {'number': 5, 'consistencyStatus': 'pending'}]
-        self.assertEqual(consistency_summary(rows)['score'], 65)
-        self.assertEqual(len(consistency_summary(rows)['findings']), 3)
-        self.assertIsNone(consistency_summary(rows[-1:])['score'])
-        self.assertEqual(consistency_summary([row(i, f'fact{i}', 20) for i in range(8)])['score'], 0)
+        rows = [row(1, 'role', 30), row(2, ' role ', 30), row(3, 'result', 15, 1),
+                row(4, 'detail', 7.5, 1), {'number': 5, 'topicIndex': 2, 'consistencyStatus': 'pending'}]
+        summary = consistency_summary(rows)
+        self.assertEqual(summary['topics']['0']['score'], 70)
+        self.assertEqual(summary['topics']['1']['score'], 77.5)
+        self.assertIsNone(summary['topics']['2']['score'])
+        self.assertEqual(summary['score'], 73.75)
+        self.assertEqual(len(summary['findings']), 3)
+        self.assertEqual(consistency_summary([row(i, f'fact{i}', 30) for i in range(8)])['score'], 0)
 
     def test_followup_history_preserves_real_scores_and_reason(self):
         record = {'snapshot': {'log': [

@@ -33,11 +33,25 @@ def jsonb(value):
     return Jsonb(value)
 
 
+application_schema_ready = False
+
+
+def ensure_application_schema():
+    global application_schema_ready
+    if application_schema_ready:
+        return
+    with connect() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('mainsu:application-schema', 0))")
+        conn.execute('ALTER TABLE public.applications ADD COLUMN IF NOT EXISTS web_removed boolean NOT NULL DEFAULT false')
+    application_schema_ready = True
+
+
 def targets(conn, user_id):
+    ensure_application_schema()
     return conn.execute(
         'SELECT d.school_name AS school, d.department_name AS department '
         'FROM public.applications a JOIN public.departments d ON d.id = a.department_id '
-        "WHERE a.user_id = %s AND (d.school_name,d.department_name) <> ('免費練習','通用面試') "
+        "WHERE a.user_id = %s AND NOT a.web_removed AND (d.school_name,d.department_name) <> ('免費練習','通用面試') "
         'ORDER BY a.position NULLS LAST, a.created_at, a.id', (user_id,),
     ).fetchall()
 
@@ -58,9 +72,18 @@ def save_targets(conn, user_id, selections):
         conn.execute(
             'INSERT INTO public.applications (user_id, department_id, position) '
             'SELECT %s, id, %s FROM public.departments WHERE school_name = %s AND department_name = %s '
-            'ON CONFLICT (user_id, department_id) DO UPDATE SET position = EXCLUDED.position',
+            'ON CONFLICT (user_id, department_id) DO UPDATE SET position = EXCLUDED.position, web_removed=false',
             (user_id, position, school, department),
         )
+
+
+def remove_target(conn, user_id, school, department):
+    ensure_application_schema()
+    conn.execute(
+        'UPDATE public.applications a SET web_removed=true FROM public.departments d '
+        'WHERE a.department_id=d.id AND a.user_id=%s AND d.school_name=%s AND d.department_name=%s',
+        (user_id, school, department),
+    )
 
 
 def interview_id(key):
@@ -146,7 +169,7 @@ def save_interview(conn, user_id, record, updated_at=None, *, import_only=False)
     save_details(conn, session_id, record, jsonb, portfolio_id)
 
 
-def delete_interview(user_id, key):
+def delete_interview(user_id, key, *, practice_questions=()):
     """Delete one unfinished interview of this account and everything recorded for it, in one transaction.
 
     point_transactions is not touched: the point charged when the interview started stays charged.
@@ -160,6 +183,9 @@ def delete_interview(user_id, key):
         session = row['id']
         if row['status'] == 'completed':
             raise ValueError('這場面試已經完成，不能放棄。')
+        if practice_questions:
+            conn.execute('UPDATE public.practice_starts SET rotation_questions=%s WHERE user_id=%s AND session_key=%s',
+                         (jsonb(practice_questions), user_id, key))
         units = 'SELECT id FROM public.interview_units WHERE session_id=%s'
         questions = f'SELECT id FROM public.interview_questions WHERE unit_id IN ({units})'
         answers = f'SELECT id FROM public.answers WHERE question_id IN ({questions})'
@@ -243,12 +269,24 @@ def files_in(directory):
             if file.is_file() and not any(part.startswith('.') for part in file.relative_to(directory).parts)]
 
 
-def persist_portfolio(directory, files=None, user_id=None, *, school_key=None, create=False):
+def persist_portfolio(directory, files=None, user_id=None, *, school_key=None, create=False, expected_submission=None):
     user_id = user_id or owner.get()
     if user_id is None:
         return
     with portfolio_lock, connect() as conn:
         conn.execute('SELECT id FROM public.users WHERE id=%s FOR NO KEY UPDATE', (user_id,))
+        if expected_submission is not None:
+            from web_deletions import analysis_running, manifest
+
+            conn.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+                         (f'{UUID(str(user_id))}:{school_key}',))
+            current = manifest(conn, user_id, school_key)
+            if current is None:
+                raise FileNotFoundError('備審資料已被刪除。')
+            if current != expected_submission:
+                raise FileExistsError('備審資料已更新，請重新載入後再補選。')
+            if analysis_running(conn, user_id, school_key):
+                raise FileExistsError('請等這組備審分析完成後再補選。')
         if create:
             manifest = json.loads((directory / 'submission.json').read_text(encoding='utf-8'))
             for document in manifest['files']:

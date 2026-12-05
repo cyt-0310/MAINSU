@@ -85,31 +85,53 @@ def save_report(conn, session_id, record, questions, analyses, jsonb):
         bool(answers) and all(answer.get('mode') == 'text' for answer in answers)
     )
     categories = {'completeness': .45, 'relevance': .25, 'oral': .10}
-    consistency = ((review.get('consistencySummary') or {}).get('score') if review.get('version') == 3
+    review_version = review.get('version', 0)
+    consistency_summary = review.get('consistencySummary') or {}
+    consistency = (consistency_summary.get('score') if review_version >= 3
                    else 100 if any(row.get('consistency') == 100 for row in rows.values()) else None)
     components, weights, total, grade = {}, [], None, None
     totals = []
+    topic_weights = []
     if not free:
         groups = []
         for index, topic in enumerate(summary.get('topics', [])):
             examples = [(n, answer) for n, (question, answer) in enumerate(zip(questions, answers), 1)
                         if question['topic_index'] == index]
+            scores = topic.get('scores') or {}
+            completeness = (scores.get(key) for key in ('trait', 'depth', 'exp')) if review_version >= 4 else scores.values()
             group = {
-                'completeness': available_mean((topic.get('scores') or {}).values()),
+                'completeness': available_mean(completeness),
                 'relevance': available_mean(rows.get(n, {}).get('relevance') for n, _ in examples),
                 'oral': None if text_mode else available_mean(oral_score(answer) for _, answer in examples),
             }
+            group_weights = categories
+            if review_version >= 4:
+                if topic.get('type') == '常見問題':
+                    group_weights = {'completeness': .5, 'relevance': .5} if text_mode else {
+                        'completeness': .4, 'relevance': .4, 'oral': .2}
+                    topic_weights.append(.20)
+                else:
+                    group_weights = {**categories, 'consistency': .20}
+                    topic_score = consistency_summary.get('topics', {}).get(str(index), {})
+                    group['consistency'] = topic_score.get('score')
+                    topic_type = topic.get('type')
+                    topic_weights.append(.10 if topic_type == '自我介紹' or (not topic_type and index == 0) else .25)
             groups.append(group)
-            denominator = sum(categories[key] for key, value in group.items() if value is not None)
-            weights.append({key: categories[key] / denominator for key, value in group.items()
-                            if value is not None})
+            active = {key: weight for key, weight in group_weights.items() if group.get(key) is not None}
+            denominator = sum(active.values())
+            weights.append({key: weight / denominator for key, weight in active.items()})
             totals.append(sum(group[key] * weight for key, weight in weights[-1].items())
-                          if denominator else None)
+                          if denominator and (review_version < 4 or examples) else None)
         components = {key: available_mean(group[key] for group in groups) for key in categories}
         components['consistency'] = consistency
         if review.get('complete') and components['relevance'] is not None:
-            total = available_mean(totals)
-            if total is not None and consistency is not None:
+            if review_version >= 4:
+                scored_topics = [(score, weight) for score, weight in zip(totals, topic_weights) if score is not None]
+                if scored_topics:
+                    total = sum(score * weight for score, weight in scored_topics) / sum(weight for _, weight in scored_topics)
+            else:
+                total = available_mean(totals)
+            if review_version < 4 and total is not None and consistency is not None:
                 weight = .20 / (.90 if text_mode else 1)
                 total = total * (1 - weight) + consistency * weight
                 weights = [{**{key: value * (1 - weight) for key, value in group.items()},

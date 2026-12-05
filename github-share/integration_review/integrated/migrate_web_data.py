@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from uuid import UUID
 
 from web_accounts import DATA, packed_password
-from web_portfolios import document_path, school_id
+from web_portfolios import document_path, prepared_directory, school_id
 from bridge import load_portfolio_events
 from postgres_portfolio import save_parsed_portfolio
 from question_rotation import portfolio_identity
@@ -18,11 +18,11 @@ import web_postgres as pg
 
 
 def import_parsed_portfolio(conn, user_id, directory):
-    prepared = directory / 'prepared'
+    manifest = json.loads((directory / 'submission.json').read_text(encoding='utf-8'))
+    prepared = prepared_directory(directory, manifest.get('analysisRevision'))
     artifacts = ('skills.candidate.json', 'events.structured.json', 'evidence.index.json')
     if not all((prepared / name).is_file() for name in artifacts):
         return False
-    manifest = json.loads((directory / 'submission.json').read_text(encoding='utf-8'))
     parsed = []
     for entry in manifest['files']:
         pdf = document_path(directory, entry)
@@ -30,7 +30,7 @@ def import_parsed_portfolio(conn, user_id, directory):
         if len(matches) != 1:
             return False
         parsed.append(load_portfolio_events(matches[0]))
-    identity = portfolio_identity(directory)
+    identity = portfolio_identity(directory, manifest)
     if not identity:
         return False
     portfolio_id = pg.ensure_portfolio(conn, user_id, manifest, identity)

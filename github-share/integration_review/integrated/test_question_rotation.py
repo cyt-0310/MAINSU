@@ -36,7 +36,7 @@ class RotationTests(unittest.TestCase):
                     web.save_session(record)
                 self.assertEqual(plans[0][1]['question_angle'],plans[4][1]['question_angle'])
 
-    def test_start_new_opens_another_session_once_per_request(self):
+    def test_start_new_requires_the_previous_interview_to_be_resolved(self):
         with TemporaryDirectory() as temp:
             directory=Path(temp)
             (directory/'prepared').mkdir()
@@ -45,37 +45,40 @@ class RotationTests(unittest.TestCase):
             with patch.object(web,'session_root',return_value=directory/'sessions'), patch.object(web,'path_for',return_value=directory), patch.object(web,'portfolio_record',return_value={'status':'ready'}):
                 payload={'school':'Test','department':'Test','mode':'text'}
                 first=web.resume_or_start(payload)
-                # The start button opens a new session even though the first one is unfinished.
-                second=web.start_new({**payload,'new':True,'requestId':'request-0001'})
+                request = {**payload, 'new': True, 'requestId': 'request-0001'}
+                with self.assertRaises(web.UnfinishedInterview):
+                    web.start_new(request)
+                self.assertEqual(web.resume_or_start(payload)['id'], first['id'])
+                self.assertTrue(web.abandon(first['id'])['deleted'])
+                second = web.start_new(request)
                 self.assertNotEqual(second['id'], first['id'])
-                # Sending the same request again returns the same session instead of starting (and charging) again.
-                self.assertEqual(web.start_new({**payload,'new':True,'requestId':'request-0001'})['id'], second['id'])
-                self.assertEqual(len(web.saved_sessions(False)), 2)
+                self.assertEqual(web.start_new(request)['id'], second['id'])
+                self.assertEqual([item['id'] for item in web.saved_sessions(False)], [second['id']])
                 with self.assertRaises(ValueError):
-                    web.start_new({**payload,'new':True})
-                # Giving up deletes the unfinished record; the other one stays.
-                self.assertTrue(web.abandon(second['id'])['deleted'])
-                self.assertEqual([s['id'] for s in web.saved_sessions(False)], [first['id']])
-                record=web.read_json(web.file_for(first['id']))
+                    web.start_new({**payload, 'new': True})
+                record=web.read_json(web.file_for(second['id']))
                 record['snapshot']['runtime']['finished']=True
                 web.save_session(record)
                 with self.assertRaises(ValueError):
-                    web.abandon(first['id'])
+                    web.abandon(second['id'])
 
     def test_question_bank_practice_needs_no_portfolio(self):
-        from test_text_pipeline import Clock, Services
+        from test_text_pipeline import Clock
         from interview_session import InterviewSession
         with TemporaryDirectory() as temp:
-            with patch.object(web,'session_root',return_value=Path(temp)/'sessions'):
+            with patch.object(web, 'session_root', return_value=Path(temp)/'sessions'), \
+                    patch.object(web.pg, 'enabled', return_value=False):
                 info=web.start_new({'school':'輔仁大學','department':'資訊管理學系','mode':'text','new':True,
                                     'practice':True,'requestId':'practice-0001'})
                 record=web.read_json(web.file_for(info['id']))
         self.assertTrue(record['practice'])
+        self.assertEqual(record['practicePlan'], 'free')
+        self.assertEqual(info['practicePlan'], 'free')
         self.assertEqual([t['type'] for t in record['snapshot']['topics']], ['自我介紹']+['常見問題']*3)
         self.assertEqual(info['topicTypes'], ['自我介紹']+['常見問題']*3)
         # Self-introduction first (90 seconds), then common questions (120 seconds) with follow-ups.
         clock=Clock()
-        session=InterviewSession(record['snapshot']['topics'], Services(outside=True), clock)
+        session=InterviewSession(record['snapshot']['topics'], None, clock)
         first=session.start()
         self.assertEqual(first['answer_limit'], 90)
         kinds=[]
@@ -83,9 +86,86 @@ class RotationTests(unittest.TestCase):
         while event.get('kind')!='finished':
             kinds.append((event['topic_index'], event['question_kind']))
             clock.advance(30)
-            event=session.submit('這是一段測試用的完整回答內容，說明我的做法與結果。')
+            event=session.submit('這是一段測試用的完整回答內容，我運用資料庫完成了專題。')
         self.assertEqual({i for i,_ in kinds}, {0,1,2,3})
+        self.assertEqual(kinds.count((0, 'followup')), 1)
         self.assertIn((1,'followup'), kinds)
+        followups = [item for item in session.log if item['kind'] == 'followup_reason']
+        self.assertTrue(all('關鍵字' in item['follow_up_reason'] for item in followups))
+        self.assertFalse(any(item['kind'] == 'analysis' for item in session.log))
+
+    def test_free_practice_advances_without_a_keyword(self):
+        from common_questions import intro_topic, pick_common_topics
+        from interview_session import InterviewSession
+
+        plan = [intro_topic('統計資訊學系'), *pick_common_topics('統計資訊學系', [], count=3)]
+        for topic in plan:
+            topic['keyword_followups'] = True
+        session = InterviewSession(plan, None)
+        session.start()
+        next_question = session.submit('我最喜歡觀察身邊的事情，遇到不懂的地方會主動問老師。')
+        self.assertEqual(next_question['topic_index'], 1)
+        self.assertEqual(next_question['question_kind'], 'main')
+
+    def test_free_practice_reuses_the_least_recent_question_when_the_pool_is_exhausted(self):
+        from common_questions import pick_common_topics, practice_question_key
+
+        bank = [{'id': None, 'text': f'練習題目 {number}', 'type': '職涯規劃' if number == 1 else '學習規劃', 'focus': []}
+                for number in range(1, 5)]
+        seen = [practice_question_key(question['text']) for question in bank]
+        with patch('common_questions.bank', return_value=bank):
+            picked = pick_common_topics('管理', [], count=3, recent_questions=seen)
+        self.assertEqual([topic['question'] for topic in picked], [q['text'] for q in reversed(bank[1:])])
+
+    def test_practice_report_follows_the_saved_plan(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        from uuid import uuid4
+
+        request = {'school': '輔仁大學', 'department': '統計資訊學系', 'mode': 'text'}
+        for starting_plan, limit in (('free', 3), ('paid', None)):
+            with self.subTest(starting_plan=starting_plan):
+                owner = web.pg.owner.set(str(uuid4()))
+                try:
+                    connection = Mock()
+                    connection.execute.return_value.fetchall.return_value = []
+                    with patch.object(web, 'practice_quota', return_value={'limit': limit, 'remaining': limit}), \
+                            patch.object(web, 'session_records', return_value=[]), \
+                            patch.object(web.pg, 'connect', return_value=nullcontext(connection)), \
+                            patch.object(web.pg, 'save_interview') as save:
+                        web.start_practice(request)
+                    record = save.call_args.args[2]
+                    self.assertEqual(record['practicePlan'], starting_plan)
+                    record['answers'] = [{'text': '一次回答'}, {'text': '補充回答'}]
+                    record['snapshot']['summary']['topics'][1]['scores'] = {'trait': 80}
+                    record['report_review'] = {'version': 4, 'complete': True, 'questions': [
+                        {'number': 1, 'advice': '第一則建議', 'relevance': 60},
+                        {'number': 2, 'advice': '第二則建議', 'relevance': 90},
+                    ]}
+                    rows = [{'topicIndex': 1, 'analysisScores': {'trait': 80}}] * 2
+                    with patch.object(web, 'question_details', return_value=rows), \
+                            patch.object(web, 'practice_quota', side_effect=AssertionError('Current plan must not be queried')):
+                        info = web.view(record)
+                        record.pop('practicePlan')
+                        self.assertEqual(web.view(record), info)
+                        for topic in record['snapshot']['topics']:
+                            topic.pop('keyword_followups', None)
+                        unknown = web.view(record)
+                    self.assertIsNone(unknown['practicePlan'])
+                    self.assertNotIn('scores', unknown['summary']['topics'][1])
+                    self.assertEqual(info['practicePlan'], starting_plan)
+                    if starting_plan == 'free':
+                        self.assertEqual(info['reportReview']['questions'], [
+                            {'number': 1, 'advice': '第一則建議'},
+                            {'number': 2, 'advice': '第二則建議'},
+                        ])
+                        self.assertNotIn('scores', info['summary']['topics'][1])
+                        self.assertNotIn('analysisScores', info['answers'][0])
+                    else:
+                        self.assertEqual(info['summary']['topics'][1]['scores']['trait'], 80)
+                        self.assertEqual(info['reportReview']['questions'][1]['relevance'], 90)
+                finally:
+                    web.pg.owner.reset(owner)
 
     def test_new_interview_needs_one_two_two(self):
         intro = {'type': '自我介紹'}

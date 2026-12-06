@@ -54,15 +54,20 @@ def bank(department):
     if group is None:
         return [{'id': None, 'type': item['type'], 'text': item['text'].format(department=department),
                  'focus': item['focus']} for item in config()['fallback']]
-    if not pg.enabled():
-        return [{'id': None, 'type': item['type'], 'text': item['text'], 'focus': item['focus']}
-                for item in group['questions']]
-    seed(group)
-    with pg.connect() as conn:
-        rows = conn.execute('SELECT id, question_type, question_text, evaluation_focus FROM public.question_bank '
-                            'WHERE discipline_group=%s', (group['discipline_group'],)).fetchall()
-    return [{'id': str(row['id']), 'type': row['question_type'], 'text': row['question_text'],
-             'focus': row['evaluation_focus'] or []} for row in rows]
+    if pg.enabled():
+        seed(group)
+        active_texts = [item['text'] for item in group['questions']]
+        with pg.connect() as conn:
+            # Retired built-in questions can still be referenced by earlier interviews.
+            rows = conn.execute('SELECT id, question_type, question_text, evaluation_focus FROM public.question_bank '
+                                'WHERE discipline_group=%s '
+                                'AND (source IS DISTINCT FROM %s OR question_text = ANY(%s))',
+                                (group['discipline_group'], group['source'], active_texts)).fetchall()
+        if rows:
+            return [{'id': str(row['id']), 'type': row['question_type'], 'text': row['question_text'],
+                     'focus': row['evaluation_focus'] or []} for row in rows]
+    return [{'id': None, 'type': item['type'], 'text': item['text'], 'focus': item['focus']}
+            for item in group['questions']]
 
 
 def asked_recently(records):

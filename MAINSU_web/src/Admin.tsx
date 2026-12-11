@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { workspaceRequest } from "./workspace";
-import { scores, grade, isTextSession } from "./reportScores";
+import { scores, isTextSession } from "./reportScores";
 import type { Session } from "./VoiceInterview";
 
 type RenderReport = (session: Session, owner: string, onBack: () => void) => ReactNode;
@@ -485,7 +485,6 @@ function InterviewsCard({ user, accountId, onOpenReport }: { user: AdminUser; ac
                     : !free && !s.reportReview?.complete ? <span className="badge badge-gray">待 AI 評分</span> : null}
                   <span className="admin-session-score">
                     {mark === null ? "—" : Math.round(mark * 10) / 10}
-                    {!free && mark !== null && <small>{grade(mark)}</small>}
                   </span>
                   <span className="admin-chevron" aria-hidden="true">{expanded ? "▴" : "▾"}</span>
                 </button>

@@ -16,6 +16,7 @@ from interview_session import InterviewSession
 from evidence import EvidenceIndex, SentenceEmbedder
 from ai_services import LiveServices
 from report_review import REVIEW_VERSION, question_details, evaluate
+from golden_circle import golden_circle_advice
 from question_rotation import portfolio_identity, recent_sessions, rotate_questions
 from common_questions import intro_topic, pick_common_topics, practice_question_key
 
@@ -603,6 +604,28 @@ async def review_endpoint(request):
         return response({'error': f'AI 評分尚未完成（{detail}），已保留原始報告及成功評分的題目。'}, 503)
 
 
+def golden_circle_report(key):
+    with REPORT_LOCK:
+        record = load_session(key)
+        review = record.get('report_review') or {}
+        if (not record['snapshot']['finished'] or not review.get('complete')
+                or (record.get('practice') and practice_plan(record) != 'paid')):
+            raise ValueError('Report review is not available')
+        if 'goldenCircle' not in review:
+            review['goldenCircle'] = golden_circle_advice(record)
+            save_session(record)
+        return review['goldenCircle']
+
+
+async def golden_circle_endpoint(request):
+    try:
+        return response(await run_in_threadpool(golden_circle_report, request.path_params['session_id']))
+    except Exception as exc:
+        code = getattr(exc, 'status_code', None)
+        print(f'Golden circle advice failed: {f"HTTP {code}" if isinstance(code, int) else type(exc).__name__}', flush=True)
+        return response({'error': '建議暫時無法產生，請稍後再試。'}, 503)
+
+
 async def practice_quota_endpoint(request):
     return response(await run_in_threadpool(practice_quota))
 
@@ -613,6 +636,7 @@ routes = [Route('/api/voice-interviews', endpoint, methods=['POST']),
           Route('/api/voice-interviews/free-report', free_report_endpoint, methods=['POST']),
           Route('/api/voice-interviews/active', active_endpoint, methods=['GET']),
           Route('/api/voice-interviews/{session_id}/review', review_endpoint, methods=['POST']),
+          Route('/api/voice-interviews/{session_id}/golden-circle', golden_circle_endpoint, methods=['POST']),
           Route('/api/voice-interviews/{session_id}/abandon', endpoint, methods=['POST']),
           Route('/api/voice-interviews/{session_id}/progress', progress_endpoint, methods=['GET']),
           Route('/api/voice-interviews/{session_id}', endpoint, methods=['GET', 'POST'])]

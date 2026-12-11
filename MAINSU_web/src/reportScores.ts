@@ -18,7 +18,6 @@ export function oralParts(a:Answer) {
   const time=a.timedOut?60:100;
   return {rate,filler,pause,time,total:rate*.3+filler*.3+pause*.2+time*.2};
 }
-export const grade=(n:number|null)=>n===null?'未評定':n>=90?'A':n>=80?'B':n>=70?'C':n>=60?'D':'E';
 /** Indicator weights inside a self-introduction or portfolio topic. */
 export function scoreWeights(textMode:boolean) {
   return textMode

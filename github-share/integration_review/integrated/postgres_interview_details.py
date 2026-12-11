@@ -89,7 +89,7 @@ def save_report(conn, session_id, record, questions, analyses, jsonb):
     consistency_summary = review.get('consistencySummary') or {}
     consistency = (consistency_summary.get('score') if review_version >= 3
                    else 100 if any(row.get('consistency') == 100 for row in rows.values()) else None)
-    components, weights, total, grade = {}, [], None, None
+    components, weights, total = {}, [], None
     totals = []
     topic_weights = []
     if not free:
@@ -136,9 +136,6 @@ def save_report(conn, session_id, record, questions, analyses, jsonb):
                 total = total * (1 - weight) + consistency * weight
                 weights = [{**{key: value * (1 - weight) for key, value in group.items()},
                             'consistency': weight} if group else {} for group in weights]
-        if total is not None:
-            grade = next(label for minimum, label in [(90, 'A'), (80, 'B'), (70, 'C'), (60, 'D'), (0, 'E')]
-                         if total >= minimum)
     columns = {
         'time_summary': jsonb({'elapsed_seconds': summary.get('elapsed_seconds')}),
         'relevance_summary': jsonb([{'number': n, 'score': e['relevance'].get('relevance_score'),
@@ -158,7 +155,6 @@ def save_report(conn, session_id, record, questions, analyses, jsonb):
         'component_scores': jsonb(components) if not free else None,
         'effective_weights': jsonb(weights) if not free else None,
         'total_score': total,
-        'grade': grade,
     }
     names = ','.join(columns)
     placeholders = ','.join('%s' for _ in columns)

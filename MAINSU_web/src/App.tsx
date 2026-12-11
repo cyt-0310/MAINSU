@@ -3,8 +3,9 @@ import { PortfolioManager, type ApplicationTarget } from "./PortfolioManager";
 import { startVoiceInput, type VoiceInput } from "./voiceInput";
 import { VoiceInterview, VoiceHistory, ResumeInterviews, activeInterviews, abandonInterview, type ActiveSession, pendingFreeReports, type Session } from "./VoiceInterview";
 import { monitorAudio } from "./speechMetrics";
-import { scores, grade, oralParts, practiceTopics, isTextSession, isPracticeSession, practiceHistoryPlan, practicePlanLabels, type PracticeHistoryPlan } from "./reportScores";
+import { scores, oralParts, practiceTopics, isTextSession, isPracticeSession, practiceHistoryPlan, practicePlanLabels, type PracticeHistoryPlan } from "./reportScores";
 import { FollowupAnalysis } from "./FollowupAnalysis";
+import { GoldenCircle } from "./GoldenCircle";
 import { FaceAnalysisReportPreview, FaceAnalysisSetup } from "./FaceAnalysisPreview";
 import { reportText } from "./reportText";
 import { SearchSelect, schoolCatalog, schoolNames } from "./SchoolSearch";
@@ -980,7 +981,7 @@ function FreeDashboard({ go, onResume }: Pick<DashboardProps, "go" | "onResume">
     { icon: "spark", title: "個人化 AI 模擬面試", description: "根據備審經歷出題，依回答動態追問。每開始一場使用 1 點。" },
     { icon: "mic", title: "語音與文字作答", description: "可口答或打字；語音面試支援麥克風測試與攝影機本機預覽。" },
     { icon: "pause", title: "保存並接續面試", description: "中途離開後，可從總覽接續未完成的面試，不重複扣點。" },
-    { icon: "file", title: "面試評分與分析報告", description: "查看總分與等第、回答完整度、相關度、備審一致性及語音表達分析。" },
+    { icon: "file", title: "面試評分與分析報告", description: "查看總分、黃金圈分析、回答完整度、相關度、備審一致性及語音表達分析。" },
     { icon: "check", title: "逐題回饋與改善建議", description: "回顧作答與追問原因，查看優先練習項目和可套用的作答句型。" },
     { icon: "chart", title: "歷史成長趨勢", description: "查看各場得分，依校系與作答方式比較歷次表現。" },
   ];
@@ -1135,7 +1136,7 @@ function PaidDashboard({ go, schools, onResume, onHistory }: DashboardProps) {
                 <h3>{recent.target ? `${recent.target.school} · ${recent.target.department}` : "免費基礎練習"}</h3>
                 <p>{recent.answers.length} 題 · {Math.floor(recentDuration / 60)} 分 {recentDuration % 60} 秒</p>
                 {recentPractice ? <Badge tone="gray">{recent.practicePlan === "free" ? "免費版題庫練習" : "題庫練習"}</Badge>
-                  : <Badge tone={recentMarks.total === null ? "gray" : "purple"}>{recentText ? "文字面試" : recentMarks.total === null ? "評分尚未完成" : `${grade(recentMarks.total)} 等第`}</Badge>}
+                  : <Badge tone={recentMarks.total === null ? "gray" : "purple"}>{recentText ? "文字面試" : recentMarks.total === null ? "評分尚未完成" : "語音面試"}</Badge>}
               </div>
             </div>
             {recentMetrics.length > 0 && <div className={`recent-interview-metrics${recentPractice ? " practice" : ""}`}>
@@ -1928,6 +1929,7 @@ function PracticeReport({session,marks,detailed,reviewState,reviewError,onRetry,
           <Card><Icon name="list"/><span><small>作答主題</small><strong>{groups.length} 個</strong></span></Card>
         </div>
       </div>
+      {detailed && <GoldenCircle session={session} readOnly={!!adminView}/>}
       {detailed && <Card className="metrics-card">
         <div className="card-title"><h2>各主題得分</h2></div>
         {groups.length ? <table className="practice-score-table">
@@ -1990,8 +1992,8 @@ function Report({go,free=false,session:initial,adminView}:{go:(p:Page)=>void;fre
   }
   const reportBody=<>
     <PageTitle eyebrow={adminView?"管理後台 · 面試報告（唯讀）":"面試分析報告"} title={adminView?`${adminView.owner} 的面試報告`:free?"基礎練習完成":session.practice?"你的題庫練習報告":"你的面試分析報告"} desc={reportContext+` · ${textMode?"文字面試":"語音面試"}`+(session.completedAt?` · ${new Date(session.completedAt).toLocaleDateString("zh-TW")}`:"")} action={adminView?<Button variant="secondary" onClick={adminView.onBack}>返回使用者</Button>:<div className="title-actions"><Button variant="secondary" onClick={()=>go("history")}>返回面試紀錄</Button><Button onClick={()=>go("prepare")} icon="plus">開始新面試</Button></div>}/>
-    <div className="report-summary"><Card className="score-card">{!free&&<div className="big-score" style={{background:`conic-gradient(#d85b92 ${marks.total??0}%, #f2e9f0 0)`}}><span><strong>{free?"—":marks.total===null?"—":Math.round(marks.total*10)/10}</strong>{!free&&<small>/ 100</small>}</span></div>}<div><Badge tone="green">{session.finished?"已完成":"未完成"}</Badge><h2>本次面試結果</h2><p>{session.summary?.termination_reason||"本次作答紀錄已保存。"} {!free&&"練習評分僅供參考。"}</p></div></Card><div className="stat-cards"><Card><Icon name="clock"/><span><small>作答時間</small><strong>{fmt(duration)}</strong></span></Card><Card><Icon name="mic"/><span><small>作答題數</small><strong>{answers.length} 題</strong></span></Card>{!free&&<Card><Icon name="chart"/><span><small>面試等第</small><strong>{free?"不適用":grade(marks.total)}</strong></span></Card>}</div></div>
-    {!free&&<><Card className="metrics-card"><div className="card-title"><div><h2>{textMode?"回答內容分析":"四大評分指標"}</h2></div><Badge tone="gray">{marks.total===null?"等待評分":`加權總分 ${display(marks.total)}`}</Badge></div><div className="topic-score-list"><h3>各主題得分</h3>{marks.topics.map((t,i)=><div key={i} className="topic-score-row"><span className="topic-score-title"><b>{t.title}</b><small>{t.kind==="常見問題"?"常見題庫":t.kind==="學習歷程"?"備審主題":"自我介紹"} · 占總分 {Math.round(t.weight*100)}%</small></span><strong>{t.total===null?(session.reportReview?.complete?"未作答":"等待評分"):display(t.total)}</strong>{t.total!==null&&<Progress value={t.total}/>}</div>)}</div>
+    <div className="report-summary"><Card className="score-card">{!free&&<div className="big-score" style={{background:`conic-gradient(#d85b92 ${marks.total??0}%, #f2e9f0 0)`}}><span><strong>{free?"—":marks.total===null?"—":Math.round(marks.total*10)/10}</strong>{!free&&<small>/ 100</small>}</span></div>}<div><Badge tone="green">{session.finished?"已完成":"未完成"}</Badge><h2>本次面試結果</h2><p>{session.summary?.termination_reason||"本次作答紀錄已保存。"} {!free&&"練習評分僅供參考。"}</p></div></Card><div className="stat-cards"><Card><Icon name="clock"/><span><small>作答時間</small><strong>{fmt(duration)}</strong></span></Card><Card><Icon name="mic"/><span><small>作答題數</small><strong>{answers.length} 題</strong></span></Card></div></div>
+    {!free&&<><GoldenCircle session={session} readOnly={!!adminView}/><Card className="metrics-card"><div className="card-title"><div><h2>{textMode?"回答內容分析":"四大評分指標"}</h2></div><Badge tone="gray">{marks.total===null?"等待評分":`加權總分 ${display(marks.total)}`}</Badge></div><div className="topic-score-list"><h3>各主題得分</h3>{marks.topics.map((t,i)=><div key={i} className="topic-score-row"><span className="topic-score-title"><b>{t.title}</b><small>{t.kind==="常見問題"?"常見題庫":t.kind==="學習歷程"?"備審主題":"自我介紹"} · 占總分 {Math.round(t.weight*100)}%</small></span><strong>{t.total===null?(session.reportReview?.complete?"未作答":"等待評分"):display(t.total)}</strong>{t.total!==null&&<Progress value={t.total}/>}</div>)}</div>
 <div className="metric-detail">{[{label:"回答完整度",value:marks.completeness},{label:"回答相關度",value:marks.relevance},{label:"備審一致性",value:marks.consistency},{label:"口語表達",value:marks.oral}].filter(m=>!textMode||m.label!=="口語表達").map(m=><div key={m.label}><div><span>{m.label} <small>各主題平均</small></span><strong>{m.value===null?(session.reportReview?.complete?"不適用／無有效資料":"等待評分"):display(m.value)}</strong></div>{m.value!==null&&<Progress value={m.value}/>}</div>)}</div><p className="privacy-note">總分 = 自我介紹 10% ＋ 每個備審主題 25% ＋ 每題常見題庫 20%。{textMode?"自我介紹與備審主題依完整度、相關度、備審一致性計分；常見題庫為相關度 50%、完整度 50%。":"自我介紹與備審主題為完整度 45%、相關度 25%、備審一致性 20%、口語 10%；常見題庫為相關度 40%、完整度 40%、口語 20%，不計備審一致性。"}缺少的分數不計入，其餘按比例調整。</p>{reviewState==="loading"&&<p role="status">正在產生逐題評分與改善建議…</p>}{reviewState==="failed"&&<p role="alert">{reviewError||"AI 評分暫時失敗，原始回答均已保存。"}<Button variant="secondary" onClick={()=>void review()}>重試評分</Button></p>}</Card>
     <FollowupAnalysis session={session}/>
     <div className={`report-grid report-score-cards${textMode?" text-mode":""}`}><Card><div className="card-title"><div><h2>回答完整度</h2><p>各主題最後一輪累積分析的平均</p></div><strong className="section-score">{completeness===null?"—":display(completeness)}</strong></div>{dimensionScores.map(d=><div className="submetric" key={d.key}><span>{d.label}<strong>{d.score??"未評估"}</strong></span>{d.score!==null&&<Progress value={d.score}/>}</div>)}</Card>
